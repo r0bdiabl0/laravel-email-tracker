@@ -89,6 +89,18 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
             $job->onQueue($queue);
         }
 
+        // Match Mailable::newQueuedJob(). Guards keep older Laravel 12 minors working.
+        $messageGroup = (property_exists($mailable, 'messageGroup') ? $mailable->messageGroup : null)
+            ?? (method_exists($mailable, 'messageGroup') ? $mailable->messageGroup() : null);
+        $deduplicator = property_exists($mailable, 'deduplicator') ? $mailable->deduplicator : null;
+
+        if ($deduplicator === null && method_exists($mailable, 'deduplicationId')) {
+            /** @phpstan-ignore callable.nonNativeMethod */
+            $deduplicator = $mailable->deduplicationId(...);
+        }
+
+        $this->applyLaravelQueueOptions($job, $messageGroup, $deduplicator);
+
         // Laravel leaves the queue factory unset until setQueue() is called.
         /** @var QueueFactory|null $queueFactory */
         $queueFactory = $this->queue;
@@ -97,6 +109,25 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
         return $delay === null
             ? $connection->pushOn($job->queue, $job)
             : $connection->laterOn($job->queue, $delay, $job->delay($delay));
+    }
+
+    /**
+     * Apply queue group and deduplication when this Laravel version's job supports them.
+     *
+     * The job argument is typed as object so the method_exists checks stay valid on
+     * Laravel 12 minors that do not have these methods yet.
+     */
+    private function applyLaravelQueueOptions(object $job, mixed $messageGroup, mixed $deduplicator): void
+    {
+        if (method_exists($job, 'onGroup')) {
+            /** @phpstan-ignore method.notFound */
+            $job->onGroup($messageGroup);
+        }
+
+        if (method_exists($job, 'withDeduplicator')) {
+            /** @phpstan-ignore method.notFound */
+            $job->withDeduplicator($deduplicator);
+        }
     }
 
     /** @internal */

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Isolated tracking options between queue jobs and Octane requests.
 - Queued and delayed mail retains tracking settings, the batch, and the selected provider.
+- Queued mail keeps the mailable's queue group and deduplication id.
 - The notification channel sends and tracks Laravel `MailMessage` notifications.
 - Existing `List-Unsubscribe` headers and signed click destinations are preserved.
 

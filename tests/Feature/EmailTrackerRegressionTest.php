@@ -96,6 +96,33 @@ class EmailTrackerRegressionTest extends TestCase
         $this->assertDatabaseHas('sent_emails', ['email' => 'recipient@example.test', 'bounce_tracking' => true]);
     }
 
+    public function test_queue_keeps_the_mailable_message_group(): void
+    {
+        Queue::fake();
+
+        EmailTracker::queue((new TrackerTestMail)->onGroup('orders'));
+
+        Queue::assertPushed(SendTrackedMailable::class, function (SendTrackedMailable $job) {
+            $this->assertSame('orders', $job->messageGroup);
+
+            return true;
+        });
+    }
+
+    public function test_queue_keeps_the_mailable_deduplication_id(): void
+    {
+        Queue::fake();
+
+        EmailTracker::queue(new DeduplicatedTrackerTestMail);
+
+        Queue::assertPushed(SendTrackedMailable::class, function (SendTrackedMailable $job) {
+            $this->assertIsCallable($job->deduplicator);
+            $this->assertSame('dedupe-1', call_user_func($job->deduplicator, 'payload', 'mail'));
+
+            return true;
+        });
+    }
+
     public function test_later_dispatches_a_delayed_job_with_a_snapshot_of_the_tracking_options(): void
     {
         Queue::fake();
@@ -328,6 +355,14 @@ class TrackerTestMail extends Mailable
 }
 
 class AutomaticallyQueuedTrackerTestMail extends TrackerTestMail implements ShouldQueue {}
+
+class DeduplicatedTrackerTestMail extends TrackerTestMail
+{
+    public function deduplicationId($payload, $queue): string
+    {
+        return 'dedupe-1';
+    }
+}
 
 class InvalidTrackerTestMail extends TrackerTestMail
 {
