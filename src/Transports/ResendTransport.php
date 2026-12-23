@@ -11,6 +11,7 @@ use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mailer\Transport\AbstractTransport;
 use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
+use Symfony\Component\Mime\Message;
 use Symfony\Component\Mime\MessageConverter;
 
 /**
@@ -33,7 +34,7 @@ class ResendTransport extends AbstractTransport
 
         if (! class_exists(Client::class)) {
             throw new \RuntimeException(
-                'The Resend SDK is not installed. Please run: composer require resend/resend-php'
+                'The Resend SDK is not installed. Please run: composer require resend/resend-php',
             );
         }
 
@@ -42,17 +43,24 @@ class ResendTransport extends AbstractTransport
 
     protected function doSend(SentMessage $message): void
     {
-        $email = MessageConverter::toEmail($message->getOriginalMessage());
+        $original = $message->getOriginalMessage();
+        if (! $original instanceof Message) {
+            throw new TransportException('Resend requires a MIME message');
+        }
+        $email = MessageConverter::toEmail($original);
 
         try {
             $payload = $this->buildPayload($email);
 
-            $this->client->emails->send($payload);
+            $response = $this->client->emails->send($payload)->toArray();
+            if (is_string($response['id'] ?? null) && $response['id'] !== '') {
+                $message->setMessageId($response['id']);
+            }
         } catch (\Exception $e) {
             throw new TransportException(
                 sprintf('Unable to send email via Resend: %s', $e->getMessage()),
                 0,
-                $e
+                $e,
             );
         }
     }
@@ -128,6 +136,7 @@ class ResendTransport extends AbstractTransport
      * Format multiple addresses for the Resend API.
      *
      * @param  Address[]  $addresses
+     *
      * @return string[]
      */
     protected function formatAddresses(array $addresses): array

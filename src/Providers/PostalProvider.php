@@ -9,6 +9,7 @@ use Exception;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use R0bdiabl0\EmailTracker\DataTransferObjects\EmailEventData;
 use R0bdiabl0\EmailTracker\Enums\EmailEventType;
 use R0bdiabl0\EmailTracker\Events\EmailBounceEvent;
@@ -38,7 +39,7 @@ class PostalProvider extends AbstractProvider
      * Handle incoming webhook from Postal.
      *
      * Postal webhook events:
-     * - MessageSent: Message was accepted by Postal
+     * - MessageSent: Message was delivered by Postal
      * - MessageDelivered: Message was delivered to recipient's mail server
      * - MessageDelayed: Message delivery is delayed (temporary failure)
      * - MessageBounced: Message bounced (hard bounce)
@@ -49,7 +50,6 @@ class PostalProvider extends AbstractProvider
     {
         $this->logRawPayload($request);
 
-        // Validate webhook key
         if (! $this->validateSignature($request)) {
             $this->logError('Webhook signature validation failed');
 
@@ -62,9 +62,12 @@ class PostalProvider extends AbstractProvider
         $this->logDebug("Processing Postal event: {$eventType}");
 
         return match ($eventType) {
-            'MessageBounced' => $this->handleBounce($payload),
+            'MessageBounced', 'MessageDeliveryFailed' => $this->handleBounce($payload),
             'MessageDelivered' => $this->handleDelivery($payload),
-            'MessageSent', 'MessageDelayed', 'MessageHeld', 'MessageLinkClicked' => $this->handleGenericEvent($payload, $eventType),
+            'MessageSent' => isset($payload['payload'])
+                ? $this->handleDelivery($payload)
+                : $this->handleGenericEvent($payload, $eventType),
+            'MessageDelayed', 'MessageHeld', 'MessageLinkClicked' => $this->handleGenericEvent($payload, $eventType),
             default => response()->json(['success' => true, 'message' => 'Event type not tracked']),
         };
     }
@@ -74,8 +77,9 @@ class PostalProvider extends AbstractProvider
      */
     protected function handleBounce(array $payload): JsonResponse
     {
-        $message = $payload['message'] ?? [];
-        $messageId = $this->extractMessageId($message);
+        $message = $this->eventMessage($payload);
+        $data = $this->parsePayload($payload);
+        $messageId = $data->messageId;
 
         if (! $messageId) {
             $this->logError('Bounce notification missing message ID');
@@ -84,21 +88,19 @@ class PostalProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('bounce_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($messageId, 'bounce_tracking', $this->extractMessageId($message))
+                ?? throw new ModelNotFoundException;
 
-            $email = $message['rcpt_to'] ?? '';
+            $email = $data->email;
 
             $storeMetadata = config('email-tracker.store_metadata', false);
 
             $bounceData = [
                 'provider' => $this->getName(),
                 'sent_email_id' => $sentEmail->id,
-                'type' => $this->determineBounceType($payload),
+                'type' => $data->bounceType,
                 'email' => $email,
-                'bounced_at' => isset($payload['timestamp']) ? Carbon::createFromTimestamp($payload['timestamp']) : now(),
+                'bounced_at' => $data->timestamp ?? now(),
             ];
 
             if ($storeMetadata) {
@@ -131,8 +133,9 @@ class PostalProvider extends AbstractProvider
      */
     protected function handleDelivery(array $payload): JsonResponse
     {
-        $message = $payload['message'] ?? [];
-        $messageId = $this->extractMessageId($message);
+        $message = $this->eventMessage($payload);
+        $data = $this->parsePayload($payload);
+        $messageId = $data->messageId;
 
         if (! $messageId) {
             $this->logError('Delivery notification missing message ID');
@@ -141,13 +144,10 @@ class PostalProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('delivery_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($messageId, 'delivery_tracking', $this->extractMessageId($message))
+                ?? throw new ModelNotFoundException;
 
-            $timestamp = isset($payload['timestamp']) ? Carbon::createFromTimestamp($payload['timestamp']) : now();
-            $sentEmail->setDeliveredAt($timestamp);
+            $sentEmail->setDeliveredAt($data->timestamp ?? now());
 
             event(new EmailDeliveryEvent($sentEmail));
 
@@ -170,20 +170,21 @@ class PostalProvider extends AbstractProvider
      */
     protected function handleGenericEvent(array $payload, string $eventType): JsonResponse
     {
-        $message = $payload['message'] ?? [];
-        $messageId = $this->extractMessageId($message) ?? 'unknown';
+        $data = $this->parsePayload($payload);
+        $messageId = $data->messageId ?: 'unknown';
 
-        $this->logDebug("Received {$eventType} event for message: {$messageId}");
+        $this->logDebug("Received {$eventType} ({$data->eventType->value}) for message: {$messageId}");
 
-        return response()->json(['success' => true, 'message' => "Event {$eventType} acknowledged"]);
+        $response = ['success' => true, 'message' => "Event {$eventType} acknowledged"];
+        if ($data->eventType === EmailEventType::Rejected) {
+            $response['status'] = $data->eventType->value;
+        }
+
+        return response()->json($response);
     }
 
     /**
-     * Extract message ID from Postal webhook payload.
-     *
-     * Postal returns its own message ID, but we pass our tracking message ID
-     * in the X-Message-ID header which is included in webhook payloads.
-     * We check for our custom header first, then fall back to Postal's ID.
+     * Read the original tracking header when included, or the RFC Message-ID.
      */
     protected function extractMessageId(array $message): ?string
     {
@@ -195,8 +196,7 @@ class PostalProvider extends AbstractProvider
             return trim($headers['x-message-id'], '<>');
         }
 
-        // Fall back to Postal's message ID (won't match our records, but log it)
-        return $message['id'] ?? $message['message_id'] ?? null;
+        return isset($message['message_id']) ? trim($message['message_id'], '<>') : null;
     }
 
     /**
@@ -204,14 +204,14 @@ class PostalProvider extends AbstractProvider
      */
     protected function determineBounceType(array $payload): string
     {
-        // Postal bounces are typically hard bounces
-        $output = $payload['output'] ?? '';
+        $payload = $payload['payload'] ?? $payload;
+        $output = strtolower(($payload['details'] ?? '').' '.($payload['output'] ?? ''));
 
-        if (str_contains(strtolower($output), 'permanent') || str_contains(strtolower($output), '550')) {
+        if (($payload['status'] ?? null) === 'HardFail' || str_contains($output, 'permanent') || str_contains($output, '550')) {
             return 'Permanent';
         }
 
-        if (str_contains(strtolower($output), 'temporary') || str_contains(strtolower($output), '451')) {
+        if (($payload['status'] ?? null) === 'SoftFail' || str_contains($output, 'temporary') || str_contains($output, '451')) {
             return 'Transient';
         }
 
@@ -223,43 +223,59 @@ class PostalProvider extends AbstractProvider
      */
     public function parsePayload(array $payload): EmailEventData
     {
-        $message = $payload['message'] ?? [];
+        $message = $this->eventMessage($payload);
+        $body = $payload['payload'] ?? $payload;
+        $timestamp = $body['bounce']['timestamp'] ?? $body['timestamp'] ?? $payload['timestamp'] ?? null;
 
         return new EmailEventData(
-            messageId: $message['id'] ?? $message['message_id'] ?? '',
-            email: $message['rcpt_to'] ?? '',
+            messageId: (string) ($message['id'] ?? $this->extractMessageId($message) ?? ''),
+            email: $message['to'] ?? $message['rcpt_to'] ?? $body['to'] ?? '',
             provider: $this->getName(),
             eventType: $this->mapEventType($payload['event'] ?? 'unknown'),
-            timestamp: isset($payload['timestamp']) ? Carbon::createFromTimestamp($payload['timestamp']) : null,
+            timestamp: $timestamp !== null ? Carbon::createFromTimestamp($timestamp) : null,
             bounceType: $this->determineBounceType($payload),
+            diagnosticCode: $body['output'] ?? $body['details'] ?? null,
             metadata: $payload,
         );
     }
 
-    /**
-     * Validate the webhook request signature.
-     *
-     * Postal uses a simple header-based validation with a shared key.
-     */
+    private function eventMessage(array $payload): array
+    {
+        $body = $payload['payload'] ?? $payload;
+
+        return $body['original_message'] ?? $body['message'] ?? [];
+    }
+
     public function validateSignature(Request $request): bool
     {
-        $webhookKey = $this->getConfig('webhook_key');
+        static $warned = false;
 
-        if (! $webhookKey) {
-            // If no key configured, skip validation (development mode)
+        if (! $warned && $this->getConfig('webhook_key')) {
+            Log::warning('Postal webhook_key is deprecated and ignored. Set providers.postal.public_key to verify Postal webhook signatures.');
+            $warned = true;
+        }
+
+        $publicKey = trim((string) $this->getConfig('public_key'));
+        if ($publicKey === '') {
             return true;
         }
 
-        // Postal sends the key in the X-Postal-Webhook-Key header
-        $providedKey = $request->header('X-Postal-Webhook-Key');
-
-        if (! $providedKey) {
-            $this->logError('Missing X-Postal-Webhook-Key header');
-
+        $signature = base64_decode((string) $request->header('X-Postal-Signature'), true);
+        if ($signature === false || $signature === '') {
             return false;
         }
 
-        return hash_equals($webhookKey, $providedKey);
+        if (! str_starts_with($publicKey, '-----BEGIN ')) {
+            $base64Key = preg_replace('/\s+/', '', $publicKey) ?? '';
+            $publicKey = "-----BEGIN PUBLIC KEY-----\n".chunk_split($base64Key, 64, "\n")."-----END PUBLIC KEY-----\n";
+        }
+
+        $key = openssl_pkey_get_public($publicKey);
+        $details = $key === false ? false : openssl_pkey_get_details($key);
+
+        return $details !== false
+            && $details['type'] === OPENSSL_KEYTYPE_RSA
+            && openssl_verify($request->getContent(), $signature, $key, OPENSSL_ALGO_SHA1) === 1;
     }
 
     /**
@@ -270,7 +286,8 @@ class PostalProvider extends AbstractProvider
         return match ($event) {
             'MessageSent' => EmailEventType::Sent,
             'MessageDelivered' => EmailEventType::Delivered,
-            'MessageBounced' => EmailEventType::Bounced,
+            'MessageBounced', 'MessageDeliveryFailed' => EmailEventType::Bounced,
+            'MessageHeld' => EmailEventType::Rejected,
             'MessageLinkClicked' => EmailEventType::Clicked,
             default => EmailEventType::Sent,
         };

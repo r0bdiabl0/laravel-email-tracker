@@ -1,4 +1,19 @@
-# Upgrading from juhasev/laravel-ses
+# Upgrading
+
+## Upgrading to v1.8
+
+Publish and run the new migration to add the nullable, indexed `provider_message_id` column to the sent-emails table.
+
+```bash
+php artisan vendor:publish --tag=email-tracker-migrations
+php artisan migrate
+```
+
+The tracker continues to use the original `message_id` while the migration is pending. Existing rows keep their original IDs. New sends can store the provider's ID once the column is available. Reload long-running workers after the migration so they detect the new column.
+
+For Postal, configure `providers.postal.public_key` using your server's public key. For SES, existing published configs keep the legacy configuration-set header when the key is absent. See [the SES checklist](README.md#aws-ses-setup) and [Postal setup](README.md#postal-setup).
+
+## Upgrading from juhasev/laravel-ses
 
 This guide covers migrating from `juhasev/laravel-ses` to `r0bdiabl0/laravel-email-tracker`.
 

@@ -65,6 +65,7 @@ return [
 
             // AWS SNS signature validation (recommended for production)
             'sns_validator' => env('EMAIL_TRACKER_SNS_VALIDATOR', true),
+            'configuration_set' => env('EMAIL_TRACKER_SES_CONFIGURATION_SET'),
         ],
 
         'resend' => [
@@ -79,7 +80,9 @@ return [
             'enabled' => env('EMAIL_TRACKER_POSTAL_ENABLED', false),
             'handler' => PostalProvider::class,
 
-            // Postal webhook key
+            'public_key' => env('POSTAL_WEBHOOK_PUBLIC_KEY'),
+
+            // Deprecated. Use public_key to verify signatures.
             'webhook_key' => env('POSTAL_WEBHOOK_KEY'),
         ],
 

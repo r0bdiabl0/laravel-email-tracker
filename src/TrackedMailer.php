@@ -6,6 +6,7 @@ namespace R0bdiabl0\EmailTracker;
 
 use Closure;
 use Illuminate\Contracts\Mail\Mailable as MailableContract;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Mail\Mailer;
 use Illuminate\Mail\SentMessage;
 use Illuminate\Support\Facades\App;
@@ -24,6 +25,7 @@ use R0bdiabl0\EmailTracker\Services\EmailValidator;
 use Symfony\Component\Mailer\Transport\TransportInterface;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Mime\Header\Headers;
+use Symfony\Component\Mime\Message;
 use Throwable;
 
 class TrackedMailer extends Mailer implements TrackedMailerInterface
@@ -245,6 +247,24 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
         // in Laravel's Illuminate\Mail\SentMessage for type compatibility
         $symfonySentMessage = parent::sendSymfonyMessage($message);
 
+        if ($symfonySentMessage && $sentEmail instanceof Model) {
+            $providerMessageId = $symfonySentMessage->getMessageId();
+            $original = $symfonySentMessage->getOriginalMessage();
+
+            if ($this->provider === 'ses' && $original instanceof Message) {
+                $providerMessageId = $original->getHeaders()->get('X-SES-Message-ID')?->getBodyAsString()
+                    ?: $providerMessageId;
+            }
+
+            if ($providerMessageId !== '' && $providerMessageId !== $sentEmail->getMessageId()
+                && ModelResolver::hasProviderMessageId($sentEmail)) {
+                $sentEmail->newModelQuery()->whereKey($sentEmail->getKey())
+                    ->update(['provider_message_id' => $providerMessageId]);
+                $sentEmail->setAttribute('provider_message_id', $providerMessageId)
+                    ->syncOriginalAttribute('provider_message_id');
+            }
+        }
+
         $this->sendEvent($sentEmail);
 
         return $symfonySentMessage ? new SentMessage($symfonySentMessage) : null;
@@ -316,6 +336,11 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
      */
     protected function getConfigurationSetName(): ?string
     {
+        $ses = config('email-tracker.providers.ses', []);
+        if (is_array($ses) && array_key_exists('configuration_set', $ses)) {
+            return $ses['configuration_set'];
+        }
+
         $region = config('services.ses.region');
 
         if (! $region) {

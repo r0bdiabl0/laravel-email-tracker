@@ -7,7 +7,10 @@ namespace R0bdiabl0\EmailTracker\Providers;
 use Aws\Sns\Exception\InvalidSnsMessageException;
 use Aws\Sns\Message;
 use Aws\Sns\MessageValidator;
+use Carbon\Carbon;
 use Exception;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -20,6 +23,7 @@ use R0bdiabl0\EmailTracker\Events\EmailComplaintEvent;
 use R0bdiabl0\EmailTracker\Events\EmailDeliveryEvent;
 use R0bdiabl0\EmailTracker\ModelResolver;
 use RuntimeException;
+use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
 use Symfony\Component\HttpFoundation\Response;
 
 class SesProvider extends AbstractProvider
@@ -36,7 +40,7 @@ class SesProvider extends AbstractProvider
     {
         try {
             // Convert to PSR-7 request for AWS SDK
-            $psrRequest = app(\Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory::class)
+            $psrRequest = app(PsrHttpFactory::class)
                 ->createRequest($request);
             $message = Message::fromPsrRequest($psrRequest);
         } catch (Exception $e) {
@@ -111,7 +115,7 @@ class SesProvider extends AbstractProvider
             email: $destination,
             provider: $this->getName(),
             eventType: $eventType,
-            timestamp: $timestamp ? \Carbon\Carbon::parse($timestamp) : null,
+            timestamp: $timestamp ? Carbon::parse($timestamp) : null,
             bounceType: $payload['bounce']['bounceType'] ?? null,
             complaintType: $payload['complaint']['complaintFeedbackType'] ?? null,
             metadata: $payload,
@@ -189,7 +193,7 @@ class SesProvider extends AbstractProvider
     /**
      * Handle SNS subscription confirmation.
      *
-     * @throws \Illuminate\Http\Client\ConnectionException
+     * @throws ConnectionException
      * @throws RuntimeException
      */
     protected function handleSubscriptionConfirmation(Message $message): JsonResponse
@@ -219,37 +223,12 @@ class SesProvider extends AbstractProvider
      * @param  string  $sesMessageId  The messageId from SES webhook
      * @param  array  $mail  The mail object from the webhook payload
      * @param  string  $trackingColumn  The tracking column to check (bounce_tracking, complaint_tracking, delivery_tracking)
-     * @return \R0bdiabl0\EmailTracker\Contracts\SentEmailContract|null
+     *
+     * @return Model|null
      */
     protected function findSentEmail(string $sesMessageId, array $mail, string $trackingColumn)
     {
-        // First try with SES's message ID
-        $sentEmail = ModelResolver::get('sent_email')::query()
-            ->where('message_id', $sesMessageId)
-            ->where($trackingColumn, true)
-            ->first();
-
-        if ($sentEmail) {
-            return $sentEmail;
-        }
-
-        // Fallback: try to find by the Message-ID header we set
-        $headerMessageId = $this->extractMessageIdFromHeaders($mail);
-
-        if ($headerMessageId) {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $headerMessageId)
-                ->where($trackingColumn, true)
-                ->first();
-
-            if ($sentEmail) {
-                $this->logDebug("Found sent email via Message-ID header fallback: {$headerMessageId}");
-
-                return $sentEmail;
-            }
-        }
-
-        return null;
+        return $this->findTrackedEmail($sesMessageId, $trackingColumn, $this->extractMessageIdFromHeaders($mail));
     }
 
     /**
@@ -327,7 +306,7 @@ class SesProvider extends AbstractProvider
                 'sent_email_id' => $sentEmail->id,
                 'type' => $bounce['bounceType'] ?? null,
                 'email' => $email,
-                'bounced_at' => isset($bounce['timestamp']) ? \Carbon\Carbon::parse($bounce['timestamp']) : now(),
+                'bounced_at' => isset($bounce['timestamp']) ? Carbon::parse($bounce['timestamp']) : now(),
             ];
 
             if ($storeMetadata) {
@@ -386,7 +365,7 @@ class SesProvider extends AbstractProvider
                 'sent_email_id' => $sentEmail->id,
                 'type' => $complaint['complaintFeedbackType'] ?? null,
                 'email' => $email,
-                'complained_at' => isset($complaint['timestamp']) ? \Carbon\Carbon::parse($complaint['timestamp']) : now(),
+                'complained_at' => isset($complaint['timestamp']) ? Carbon::parse($complaint['timestamp']) : now(),
             ];
 
             if ($storeMetadata) {
@@ -436,7 +415,7 @@ class SesProvider extends AbstractProvider
             }
 
             $timestamp = $delivery['timestamp'] ?? null;
-            $sentEmail->setDeliveredAt($timestamp ? \Carbon\Carbon::parse($timestamp) : now());
+            $sentEmail->setDeliveredAt($timestamp ? Carbon::parse($timestamp) : now());
 
             event(new EmailDeliveryEvent($sentEmail));
 

@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - Unreleased
+
+### Added
+
+- Added a nullable, indexed provider message ID and a CI matrix for Laravel 11, 12, and 13 on supported PHP versions.
+- Added a configurable SES configuration-set header. The shipped setting defaults to no header. Published configs that omit the setting keep the legacy name.
+
+### Fixed
+
+- Webhook lookups prefer provider-assigned IDs and retain the original Message-ID fallbacks.
+- Postal now handles delivery failures, bounces, and held messages from its webhook envelope and verifies signatures using the configured public key.
+- Resolved the outstanding PHPStan level 5 errors.
+
 ## [1.7.0] - 2026-05-20
 
 ### Added
