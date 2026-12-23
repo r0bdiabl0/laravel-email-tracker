@@ -15,19 +15,22 @@ return new class extends Migration
     {
         $tableName = $this->tableName();
         $connection = Schema::getConnection();
+        $columnExists = Schema::hasColumn($tableName, 'provider_message_id');
+
+        if (! $columnExists) {
+            Schema::table($tableName, function (Blueprint $table) {
+                $table->string('provider_message_id')->nullable();
+            });
+        }
 
         if ($connection->getDriverName() === 'pgsql') {
             $grammar = $connection->getSchemaGrammar();
             $table = $grammar->wrapTable($tableName);
             $index = $grammar->wrap($connection->getTablePrefix().$tableName.'_provider_message_id_index');
 
-            if (Schema::hasColumn($tableName, 'provider_message_id')) {
+            if ($columnExists) {
                 // An interrupted concurrent build can leave an invalid index behind.
                 $connection->statement("drop index concurrently if exists {$index}");
-            } else {
-                Schema::table($tableName, function (Blueprint $table) {
-                    $table->string('provider_message_id')->nullable();
-                });
             }
 
             $connection->statement("create index concurrently {$index} on {$table} (\"provider_message_id\")");
@@ -35,9 +38,11 @@ return new class extends Migration
             return;
         }
 
-        Schema::table($tableName, function (Blueprint $table) {
-            $table->string('provider_message_id')->nullable()->index();
-        });
+        if (! Schema::hasIndex($tableName, ['provider_message_id'])) {
+            Schema::table($tableName, function (Blueprint $table) {
+                $table->index('provider_message_id');
+            });
+        }
     }
 
     public function down(): void

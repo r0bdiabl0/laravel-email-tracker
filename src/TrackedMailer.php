@@ -284,7 +284,7 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
         // Add SES configuration set header if using SES
         if ($this->provider === 'ses') {
             $configSetName = $this->getConfigurationSetName();
-            if ($configSetName) {
+            if ($configSetName !== null && $configSetName !== '') {
                 $headers->addTextHeader('X-SES-CONFIGURATION-SET', $configSetName);
             }
         }

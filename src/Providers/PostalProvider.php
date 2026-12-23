@@ -188,8 +188,7 @@ class PostalProvider extends AbstractProvider
      */
     protected function extractMessageId(array $message): ?string
     {
-        // First check for our custom X-Message-ID header (set by PostalTransport)
-        // Postal includes custom headers in the webhook payload
+        // Preserve the X-Message-ID fallback for legacy payloads that include headers.
         $headers = $message['headers'] ?? [];
         if (isset($headers['x-message-id'])) {
             // Strip angle brackets if present (e.g., "<uuid@domain>" -> "uuid@domain")

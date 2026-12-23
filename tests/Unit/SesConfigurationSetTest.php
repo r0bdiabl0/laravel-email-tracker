@@ -29,5 +29,8 @@ class SesConfigurationSetTest extends TestCase
 
         config(['email-tracker.providers.ses.configuration_set' => 'transactional']);
         $this->assertSame('transactional', $appendHeaders->invoke($mailer, new Headers, $email)->get($header)?->getBodyAsString());
+
+        config(['email-tracker.providers.ses.configuration_set' => '0']);
+        $this->assertSame('0', $appendHeaders->invoke($mailer, new Headers, $email)->get($header)?->getBodyAsString());
     }
 }

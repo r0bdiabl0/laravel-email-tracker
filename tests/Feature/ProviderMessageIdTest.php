@@ -182,6 +182,24 @@ class ProviderMessageIdTest extends TestCase
         $this->assertContains('create index concurrently "app_tracker_sent_emails_provider_message_id_index" on "app_tracker_sent_emails" ("provider_message_id")', $statements);
     }
 
+    public function test_migration_can_finish_if_the_column_was_added_without_the_index(): void
+    {
+        DB::beginTransaction();
+
+        try {
+            Schema::table('sent_emails', function ($table) {
+                $table->dropIndex(['provider_message_id']);
+            });
+
+            $migration = require __DIR__.'/../../database/migrations/2024_01_01_000003_add_provider_message_id_to_sent_emails.php';
+            $migration->up();
+
+            $this->assertTrue(Schema::hasIndex('sent_emails', ['provider_message_id']));
+        } finally {
+            DB::rollBack();
+        }
+    }
+
     private function postmarkBounce(): \Symfony\Component\HttpFoundation\Response
     {
         return (new PostmarkProvider)->handleWebhook(Request::create('/', 'POST', [

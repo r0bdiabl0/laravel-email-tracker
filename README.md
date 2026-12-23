@@ -449,10 +449,10 @@ aws sns subscribe \
 ### Postal Setup
 
 1. In your Postal server dashboard, add a webhook at `https://your-app.com/email-tracker/webhook/postal`.
-2. Enable `MessageDeliveryFailed`, `MessageBounced`, and `MessageHeld`. Enable `MessageSent` to track deliveries. Held events return a `rejected` status without creating a bounce record.
-3. Set `POSTAL_WEBHOOK_PUBLIC_KEY` to your Postal server’s public key in PEM or base64 format. If you already published the config, add `public_key` under `providers.postal`. The tracker verifies `X-Postal-Signature` with this key. The deprecated `webhook_key` setting is ignored.
+2. Enable `MessageDeliveryFailed`, `MessageBounced`, and `MessageHeld`. Enable `MessageSent` to track deliveries. Held events are acknowledged with `status: rejected` and leave bounce records untouched.
+3. Get the webhook signing public key from the `p=` value displayed by `postal default-dkim-record`. Set `POSTAL_WEBHOOK_PUBLIC_KEY` to that value without the `p=` prefix or trailing semicolon, or use its PEM form. If you already published the config, add `public_key` under `providers.postal`. The tracker verifies `X-Postal-Signature` with this key. The deprecated `webhook_key` setting is ignored.
 
-See [Postal webhook events](https://docs.postalserver.io/developer/webhooks/).
+See [Postal webhook events](https://docs.postalserver.io/developer/webhooks/) and [Postal’s webhook signing key notes](https://github.com/postalserver/postal/issues/432).
 
 ## Security Considerations
 

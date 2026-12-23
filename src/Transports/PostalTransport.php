@@ -146,13 +146,10 @@ class PostalTransport extends AbstractTransport
 
     /**
      * Add custom headers to the Postal message.
-     *
-     * Includes the Message-ID for webhook correlation - Postal includes
-     * custom headers in webhook payloads.
      */
     protected function addCustomHeaders(SendMessage $message, Email $email): void
     {
-        // Include Message-ID for webhook correlation
+        // Preserve the tracker ID for consumers of the original email headers.
         $messageIdHeader = $email->getHeaders()->get('Message-ID');
         if ($messageIdHeader) {
             $message->header('X-Message-ID', $messageIdHeader->getBodyAsString());
