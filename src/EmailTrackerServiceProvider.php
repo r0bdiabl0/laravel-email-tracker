@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace R0bdiabl0\EmailTracker;
 
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Foundation\Console\AboutCommand;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\ServiceProvider;
 use R0bdiabl0\EmailTracker\Commands\InstallCommand;
@@ -25,8 +27,7 @@ class EmailTrackerServiceProvider extends ServiceProvider
         // Merge config early so it's available during registration
         $this->mergeConfigFrom(__DIR__.'/../config/email-tracker.php', 'email-tracker');
 
-        // Register the main TrackedMailer as a singleton
-        $this->app->singleton(TrackedMailer::class, function (Application $app) {
+        $this->app->scoped(TrackedMailer::class, function (Application $app) {
             $transport = $app->make('mail.manager')->driver()->getSymfonyTransport();
 
             $mailer = new TrackedMailer(
@@ -70,13 +71,26 @@ class EmailTrackerServiceProvider extends ServiceProvider
     {
         // Register custom mail transports
         $this->registerMailTransports();
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'email-tracker');
+
+        if ($this->app->environment('production')) {
+            static $loggedWarnings = [];
+            $logPrefix = config('email-tracker.log_prefix', 'EMAIL-TRACKER');
+
+            foreach (self::webhookWarnings() as $provider => $warning) {
+                if (! isset($loggedWarnings[$provider])) {
+                    Log::warning("{$logPrefix} {$warning}");
+                    $loggedWarnings[$provider] = true;
+                }
+            }
+        }
 
         // Publish config with tag for selective publishing
         $this->publishes([
             __DIR__.'/../config/email-tracker.php' => config_path('email-tracker.php'),
         ], 'email-tracker-config');
 
-        // Use publishesMigrations() for automatic timestamp updates (Laravel 11+)
+        // Use publishesMigrations() for automatic timestamp updates.
         $this->publishesMigrations([
             __DIR__.'/../database/migrations' => database_path('migrations'),
         ], 'email-tracker-migrations');
@@ -93,6 +107,7 @@ class EmailTrackerServiceProvider extends ServiceProvider
 
         // Register commands only when running in console
         if ($this->app->runningInConsole()) {
+            AboutCommand::add('Email Tracker', static fn () => self::webhookWarnings());
             $this->commands([
                 InstallCommand::class,
                 MigrateFromSesCommand::class,
@@ -118,7 +133,7 @@ class EmailTrackerServiceProvider extends ServiceProvider
                 throw new \InvalidArgumentException('Resend API key not configured. Set RESEND_API_KEY in your .env file.');
             }
 
-            return new ResendTransport($apiKey);
+            return new ResendTransport($apiKey, (float) ($config['timeout'] ?? 30));
         });
 
         // Register Postal transport
@@ -132,8 +147,40 @@ class EmailTrackerServiceProvider extends ServiceProvider
                 throw new \InvalidArgumentException('Postal server URL and API key required. Use server_url (not url) in mail config, or set POSTAL_URL and POSTAL_API_KEY in your .env file.');
             }
 
-            return new PostalTransport($serverUrl, $apiKey);
+            return new PostalTransport($serverUrl, $apiKey, (float) ($config['timeout'] ?? 30));
         });
+    }
+
+    private static function webhookWarnings(): array
+    {
+        $keys = [
+            'ses' => 'sns_validator',
+            'resend' => 'webhook_secret',
+            'postal' => 'public_key',
+            'mailgun' => 'webhook_signing_key',
+            'sendgrid' => 'verification_key',
+            'postmark' => 'webhook_token',
+        ];
+        $warnings = [];
+
+        foreach ($keys as $provider => $key) {
+            $settings = config("email-tracker.providers.{$provider}", []);
+            if (! ($settings['enabled'] ?? false)) {
+                continue;
+            }
+
+            $configured = match ($provider) {
+                'ses' => config('email-tracker.providers.ses.sns_validator', true) === true,
+                'postal' => trim((string) ($settings[$key] ?? '')) !== '',
+                default => (bool) ($settings[$key] ?? false),
+            };
+
+            if (! $configured) {
+                $warnings[$provider] = "Webhook verification is unconfigured for the enabled {$provider} provider.";
+            }
+        }
+
+        return $warnings;
     }
 
     /**

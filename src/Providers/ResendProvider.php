@@ -289,8 +289,7 @@ class ResendProvider extends AbstractProvider
         $secret = $this->getConfig('webhook_secret');
 
         if (! $secret) {
-            // If no secret configured, skip validation (development mode)
-            return true;
+            return (bool) config('email-tracker.webhooks.allow_unsigned', true);
         }
 
         $signature = $request->header('svix-signature');

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace R0bdiabl0\EmailTracker\Facades;
 
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Facade;
 use R0bdiabl0\EmailTracker\Contracts\BatchContract;
 use R0bdiabl0\EmailTracker\Contracts\EmailProviderInterface;
+use R0bdiabl0\EmailTracker\Testing\EmailTrackerFake;
 use R0bdiabl0\EmailTracker\TrackedMailer;
 
 /**
@@ -22,6 +24,7 @@ use R0bdiabl0\EmailTracker\TrackedMailer;
  * @method static TrackedMailer disableBounceTracking()
  * @method static TrackedMailer disableComplaintTracking()
  * @method static TrackedMailer disableDeliveryTracking()
+ * @method static TrackedMailer fresh()
  * @method static TrackedMailer setBatch(string $batch)
  * @method static TrackedMailer setProvider(string $provider)
  * @method static TrackedMailer provider(string $provider)
@@ -39,6 +42,20 @@ use R0bdiabl0\EmailTracker\TrackedMailer;
  */
 class EmailTracker extends Facade
 {
+    protected static $cached = false;
+
+    public static function fake(): EmailTrackerFake
+    {
+        $fake = new EmailTrackerFake;
+        $app = Container::getInstance();
+        $accessor = static::getFacadeAccessor();
+
+        static::clearResolvedInstance($accessor);
+        $app->instance($app->getAlias($accessor), $fake);
+
+        return $fake;
+    }
+
     /**
      * Get the registered name of the component.
      */

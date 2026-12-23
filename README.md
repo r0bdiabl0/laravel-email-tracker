@@ -4,7 +4,7 @@
 [![Total Downloads](https://img.shields.io/packagist/dt/r0bdiabl0/laravel-email-tracker.svg?style=flat-square)](https://packagist.org/packages/r0bdiabl0/laravel-email-tracker)
 [![License](https://img.shields.io/packagist/l/r0bdiabl0/laravel-email-tracker.svg?style=flat-square)](https://packagist.org/packages/r0bdiabl0/laravel-email-tracker)
 
-A **multi-provider email tracking and bounce management package** for Laravel 11+ that provides unified tracking for opens, clicks, bounces, complaints, and deliveries across **AWS SES, Resend, Postal, Mailgun, SendGrid, and Postmark**. Includes optional suppression to automatically skip sending to problematic addresses.
+A **multi-provider email tracking and bounce management package** for Laravel that provides unified tracking for opens, clicks, bounces, complaints, and deliveries across **AWS SES, Resend, Postal, Mailgun, SendGrid, and Postmark**. Includes optional suppression to automatically skip sending to problematic addresses.
 
 ## Table of Contents
 
@@ -34,6 +34,7 @@ A **multi-provider email tracking and bounce management package** for Laravel 11
   - [Custom Providers](#custom-providers)
   - [Custom Models](#custom-models)
 - [Testing](#testing)
+  - [Testing with `EmailTracker::fake()`](#testing-with-emailtrackerfake)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 - [License](#license)
@@ -220,13 +221,15 @@ The package provides custom Symfony transports for providers that need HTTP API 
     'resend' => [
         'transport' => 'resend',
         'key' => env('RESEND_API_KEY'),
+        'timeout' => 30, // Optional, in seconds
     ],
 
     // Postal API transport (recommended for full tracking)
     'postal' => [
         'transport' => 'postal',
-        'url' => env('POSTAL_URL'),
+        'server_url' => env('POSTAL_URL'),
         'key' => env('POSTAL_API_KEY'),
+        'timeout' => 30, // Optional, in seconds
     ],
 
     // SES, Mailgun, Postmark use Laravel/Symfony built-in transports
@@ -343,6 +346,10 @@ EmailTracker::provider('resend')
     ->send(new WelcomeMail($user));
 ```
 
+Tracking options are scoped to the current request or queue job. Use `EmailTracker::fresh()` to get an independent mailer with the configured defaults. Calls to `queue()` and `later()` carry the tracking flags, batch, and selected provider into the job. An initialization callback set with `useInitMessageCallback()` applies to synchronous sends.
+
+To leave a link out of click tracking, add `data-email-tracker="off"` to its anchor. URLs with a `signature=` query parameter also keep their original address.
+
 ### Using the TracksWithEmail Trait (Optional)
 
 Add the trait to your Mailable for convenience methods:
@@ -368,7 +375,10 @@ WelcomeMail::queueTracked(['user@example.com'], batch: 'welcome', queue: 'emails
 
 ### Using the Notification Channel (Optional)
 
+Return `EmailTrackerChannel::class` from `via()` to send a tracked email. An existing `toMail()` method can return a Laravel `MailMessage`. To supply a mailable specifically for this channel, return it from `toEmailTracker()`.
+
 ```php
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use R0bdiabl0\EmailTracker\Notifications\EmailTrackerChannel;
 
@@ -379,11 +389,15 @@ class WelcomeNotification extends Notification
         return [EmailTrackerChannel::class];
     }
 
-    public function toEmailTracker($notifiable): Mailable
+    public function toMail($notifiable): MailMessage
     {
-        return new WelcomeMail($notifiable);
+        return (new MailMessage)
+            ->subject('Welcome')
+            ->line('Thanks for joining.');
     }
 }
+
+$user->notify(new WelcomeNotification);
 ```
 
 ## Webhook Setup
@@ -403,10 +417,12 @@ Your email provider will send event notifications (bounces, complaints, deliveri
 
 ### AWS SES Setup
 
-1. Create standard SNS topics in your SES region and grant SES permission to publish to them.
-2. Subscribe the matching HTTPS webhook URLs. For a topic that carries several event types, use `/email-tracker/webhook/ses`.
-3. Publish bounce, complaint, and delivery events from your SES sending identity or configuration set. Keep SNS signature validation enabled.
-4. For identity notifications, enable **Include original email headers** if you need to match mail sent before the tracker stored provider IDs.
+- [ ] Configure Laravel's SES mailer with your SES region and a verified sending identity. Enable the package's `ses` provider.
+- [ ] Create standard SNS topics in your SES region and grant SES permission to publish to them.
+- [ ] Subscribe the matching HTTPS webhook URLs. For a topic that carries several event types, use `/email-tracker/webhook/ses`.
+- [ ] Publish bounce, complaint, and delivery events from your SES sending identity or configuration set. Keep SNS signature validation enabled.
+- [ ] For identity notifications, enable **Include original email headers** if you need to match mail sent before the tracker stored provider IDs.
+- [ ] Confirm each SNS subscription and send a test email through your SES mailer. Check that the tracker records the send and a delivery event.
 
 The shipped config sends `X-SES-CONFIGURATION-SET` with the generated `{env}-ses-{region}` name when an SES region is configured. This also applies when an older published config lacks `configuration_set`. Use `legacy` to select that behavior explicitly. Set `providers.ses.configuration_set` to `''`, `false`, `'none'`, or `null` to omit the header. Any other string is used as the configuration-set name. The shipped config reads `EMAIL_TRACKER_SES_CONFIGURATION_SET`.
 
@@ -450,7 +466,7 @@ aws sns subscribe \
 
 1. In your Postal server dashboard, add a webhook at `https://your-app.com/email-tracker/webhook/postal`.
 2. Enable `MessageDeliveryFailed`, `MessageBounced`, and `MessageHeld`. Enable `MessageSent` to track deliveries. Held events are acknowledged with `status: rejected` and leave bounce records untouched.
-3. Get the webhook signing public key from the `p=` value displayed by `postal default-dkim-record`. Set `POSTAL_WEBHOOK_PUBLIC_KEY` to that value without the `p=` prefix or trailing semicolon, or use its PEM form. If you already published the config, add `public_key` under `providers.postal`. The public key verifies `X-Postal-Signature`. Postal webhooks are rejected if you configure only `webhook_key`. Unsigned webhooks are accepted only when neither key is configured.
+3. Set `providers.postal.public_key` in `config/email-tracker.php` to your Postal server's webhook signing public key. Use either PEM or the `p=` value from `postal default-dkim-record` without the prefix or trailing semicolon. The shipped config reads `POSTAL_WEBHOOK_PUBLIC_KEY`. The tracker uses the key to verify `X-Postal-Signature`. Configuring only the deprecated `webhook_key` causes Postal requests to be rejected. When both keys are absent, Postal follows `webhooks.allow_unsigned`.
 
 See [Postal webhook events](https://docs.postalserver.io/developer/webhooks/) and [Postal’s webhook signing key notes](https://github.com/postalserver/postal/issues/432).
 
@@ -469,7 +485,7 @@ Each provider supports webhook verification.
 | Postmark  | Header token or Basic Auth | `webhook_token` |
 | Postal    | RSA signature | `public_key` |
 
-SES validates SNS signatures by default. Resend, Mailgun, SendGrid, Postmark, and Postal skip verification when their signing or authentication setting is empty, in every environment. Configure verification for every provider you use in production.
+SES validates SNS signatures by default. When an enabled built-in provider has no verification setting, the package logs a warning once per process in production and lists it in `php artisan about`. Set `webhooks.allow_unsigned` to `false` in `config/email-tracker.php` to reject requests the package cannot verify. The 1.x default is `true`. Configured verification runs in every environment.
 
 ### Protecting Webhook Routes
 
@@ -478,7 +494,7 @@ The webhook routes are public by default (no auth middleware). This is required 
 If you need additional protection, you can:
 
 1. Configure IP allowlists in your web server (nginx/Apache)
-2. Add custom middleware in the config:
+2. Add custom middleware to `routes.middleware` in the config. It applies to the primary route group, including tracking and unsubscribe routes.
 
 ```php
 // config/email-tracker.php
@@ -491,7 +507,7 @@ If you need additional protection, you can:
 
 Webhook routes must be excluded from CSRF protection since they receive POST requests from external services. The package routes are loaded outside the `web` middleware group, but if your application applies CSRF middleware globally, you need to exclude the webhook routes.
 
-Add to your `bootstrap/app.php` (Laravel 11+):
+Add the route exceptions in `bootstrap/app.php`.
 
 ```php
 ->withMiddleware(function (Middleware $middleware) {
@@ -499,14 +515,6 @@ Add to your `bootstrap/app.php` (Laravel 11+):
         'email-tracker/webhook/*',
     ]);
 })
-```
-
-Or in `app/Http/Middleware/VerifyCsrfToken.php` (Laravel 10):
-
-```php
-protected $except = [
-    'email-tracker/webhook/*',
-];
 ```
 
 ## One-Click Unsubscribe (RFC 8058)
@@ -520,6 +528,8 @@ The package supports RFC 8058 compliant one-click unsubscribe headers, which are
 3. When clicked, a POST request is sent to your app's signed unsubscribe endpoint
 4. The package validates the signature and fires an `EmailUnsubscribeEvent`
 5. **You handle the business logic** in your event listener
+
+The package preserves any `List-Unsubscribe` header your message already supplies. Set `unsubscribe.get_shows_confirmation` to `true` to make browser visits to signed unsubscribe links show a confirmation page. Only POST requests fire the event with this option enabled. Email clients can still send the one-click POST directly.
 
 ### Enabling Unsubscribe Headers
 
@@ -556,6 +566,8 @@ EmailTracker::enableAllTracking()
 
     // Redirect URL after unsubscribe (null = return JSON response)
     'redirect_url' => env('EMAIL_TRACKER_UNSUBSCRIBE_REDIRECT'),
+
+    'get_shows_confirmation' => false,
 ],
 ```
 
@@ -639,7 +651,7 @@ class HandleUnsubscribe
 The unsubscribe endpoint needs to be excluded from CSRF protection (it receives POST requests from external email clients):
 
 ```php
-// bootstrap/app.php (Laravel 11+)
+// bootstrap/app.php
 ->withMiddleware(function (Middleware $middleware) {
     $middleware->validateCsrfTokens(except: [
         'email-tracker/webhook/*',  // Adjust if using custom EMAIL_TRACKER_ROUTE_PREFIX
@@ -1282,6 +1294,25 @@ class TrackedEmail extends BaseSentEmail
 
 ## Testing
 
+### Testing with `EmailTracker::fake()`
+
+Call `EmailTracker::fake()` before exercising code that sends through the tracker. It records sends and queued mail without contacting a mail transport. Assertion callbacks receive the submitted mailable, view name, or view array.
+
+```php
+use R0bdiabl0\EmailTracker\Facades\EmailTracker;
+
+$tracker = EmailTracker::fake();
+$tracker->assertNothingSent();
+
+EmailTracker::to('user@example.com')->send(new WelcomeMail($user));
+
+$tracker->assertSent(fn ($mail) => $mail instanceof WelcomeMail && $mail->hasTo('user@example.com'));
+$tracker->assertNotSent(fn ($mail) => $mail instanceof WelcomeMail && $mail->hasTo('other@example.com'));
+$tracker->assertSentCount(1);
+```
+
+To run the package's own checks:
+
 ```bash
 # Run tests
 composer test
@@ -1315,9 +1346,7 @@ composer format
 
 ### Message IDs not matching
 
-1. Ensure you're storing the message ID from the send response
-2. Different providers format message IDs differently
-3. Check that the same message ID format is used in webhooks
+The tracker stores the original `message_id` and the provider's `provider_message_id` when available. Webhooks use the provider ID first and fall back to the original ID when the payload includes it.
 
 ## Contributing
 

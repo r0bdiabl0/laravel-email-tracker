@@ -288,8 +288,7 @@ class MailgunProvider extends AbstractProvider
         $signingKey = $this->getConfig('webhook_signing_key');
 
         if (! $signingKey) {
-            // If no key configured, skip validation (development mode)
-            return true;
+            return (bool) config('email-tracker.webhooks.allow_unsigned', true);
         }
 
         $signature = $request->input('signature', []);

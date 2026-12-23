@@ -107,7 +107,7 @@ trait TracksWithEmail
                 $mailer->to($email)->queue(
                     (new static(...static::getConstructorArgs()))->onQueue($queue),
                 );
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 report($e);
             }
         }

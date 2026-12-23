@@ -57,6 +57,10 @@ class MailProcessor
         $dom = HtmlDomParser::str_get_html($this->emailBody);
 
         foreach ($dom->findMulti('a') as $anchor) {
+            if ($anchor->getAttribute('data-email-tracker') === 'off') {
+                continue;
+            }
+
             $originalUrl = $anchor->getAttribute('href');
 
             // Only track HTTP/HTTPS links - skip tel:, mailto:, javascript:, etc.
@@ -85,7 +89,8 @@ class MailProcessor
             return false;
         }
 
-        return in_array(strtolower($parsed['scheme']), ['http', 'https'], true);
+        return in_array(strtolower($parsed['scheme']), ['http', 'https'], true)
+            && preg_match('/(?:^|&)signature=/', $parsed['query'] ?? '') !== 1;
     }
 
     /**

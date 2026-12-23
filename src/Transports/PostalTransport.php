@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace R0bdiabl0\EmailTracker\Transports;
 
+use GuzzleHttp\Client as HttpClient;
 use Postal\Client;
+use Postal\HttpClientFactory;
 use Postal\Send\Message as SendMessage;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\SentMessage;
@@ -28,7 +30,7 @@ class PostalTransport extends AbstractTransport
 {
     protected Client $client;
 
-    public function __construct(string $serverUrl, string $apiKey)
+    public function __construct(string $serverUrl, string $apiKey, float $timeout = 30)
     {
         parent::__construct();
 
@@ -38,7 +40,8 @@ class PostalTransport extends AbstractTransport
             );
         }
 
-        $this->client = new Client($serverUrl, $apiKey);
+        $options = HttpClientFactory::create($serverUrl, $apiKey)->getConfig();
+        $this->client = new Client($serverUrl, $apiKey, new HttpClient(['timeout' => $timeout] + $options));
     }
 
     protected function doSend(SentMessage $message): void

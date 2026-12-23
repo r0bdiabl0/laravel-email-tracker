@@ -323,8 +323,7 @@ class PostmarkProvider extends AbstractProvider
         $webhookToken = $this->getConfig('webhook_token');
 
         if (! $webhookToken) {
-            // If no token configured, skip validation (development mode)
-            return true;
+            return (bool) config('email-tracker.webhooks.allow_unsigned', true);
         }
 
         // Option 1: Header-based token (custom implementation)

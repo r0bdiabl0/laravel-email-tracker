@@ -170,7 +170,8 @@ class SesProvider extends AbstractProvider
      */
     protected function shouldValidateSignature(): bool
     {
-        return $this->getConfig('sns_validator', true) === true;
+        return $this->getConfig('sns_validator', true) === true
+            || ! config('email-tracker.webhooks.allow_unsigned', true);
     }
 
     /**

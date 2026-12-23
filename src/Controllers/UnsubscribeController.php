@@ -4,14 +4,13 @@ declare(strict_types=1);
 
 namespace R0bdiabl0\EmailTracker\Controllers;
 
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use R0bdiabl0\EmailTracker\Events\EmailUnsubscribeEvent;
 use R0bdiabl0\EmailTracker\ModelResolver;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Handles one-click unsubscribe requests (RFC 8058).
@@ -27,7 +26,7 @@ class UnsubscribeController extends Controller
      * RFC 8058 requires POST for one-click unsubscribe.
      * We also support GET for manual unsubscribe links in email body.
      */
-    public function handle(Request $request): JsonResponse|RedirectResponse
+    public function handle(Request $request): Response
     {
         $logPrefix = config('email-tracker.log_prefix', 'EMAIL-TRACKER');
 
@@ -51,6 +50,12 @@ class UnsubscribeController extends Controller
                 'success' => false,
                 'error' => 'Invalid email address',
             ], 400);
+        }
+
+        if (! $request->isMethod('POST') && config('email-tracker.unsubscribe.get_shows_confirmation', false)) {
+            return response()->view('email-tracker::unsubscribe-confirmation', [
+                'action' => $request->getRequestUri(),
+            ]);
         }
 
         // Find the sent email record if message_id is provided
