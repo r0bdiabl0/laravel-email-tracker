@@ -229,7 +229,9 @@ The package provides custom Symfony transports for providers that need HTTP API 
         'transport' => 'postal',
         'server_url' => env('POSTAL_URL'),
         'key' => env('POSTAL_API_KEY'),
-        'timeout' => 30, // Optional, in seconds
+        'timeout' => 30,
+        'connect_timeout' => 3,
+        'retries' => 2,
     ],
 
     // SES, Mailgun, Postmark use Laravel/Symfony built-in transports
@@ -463,6 +465,8 @@ aws sns subscribe \
 3. Set the webhook URL and optionally configure Basic Auth for security
 
 ### Postal Setup
+
+The Postal transport accepts optional `timeout`, `connect_timeout`, and `retries` settings. `timeout` sets the HTTP request timeout in seconds and defaults to 30. `connect_timeout` sets the connection timeout in seconds and defaults to 3. `retries` defaults to 2. A send is never retried if the message may have reached Postal.
 
 1. In your Postal server dashboard, add a webhook at `https://your-app.com/email-tracker/webhook/postal`.
 2. Enable `MessageDeliveryFailed`, `MessageBounced`, and `MessageHeld`. Enable `MessageSent` to track deliveries. Held events are acknowledged with `status: rejected` and leave bounce records untouched.
