@@ -135,7 +135,6 @@ class EmailTrackerChannel
      * Override this method to add custom logic like bounce checking.
      *
      * @param  mixed  $notifiable
-     * @param  Notification  $notification
      */
     protected function shouldSend($notifiable, Notification $notification): bool
     {

@@ -35,7 +35,7 @@ use R0bdiabl0\EmailTracker\TrackedMailer;
  * @method static \Illuminate\Mail\PendingMail cc(mixed $users, ?string $name = null)
  * @method static \Illuminate\Mail\PendingMail bcc(mixed $users, ?string $name = null)
  *
- * @see \R0bdiabl0\EmailTracker\TrackedMailer
+ * @see TrackedMailer
  */
 class EmailTracker extends Facade
 {

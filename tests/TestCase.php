@@ -6,6 +6,7 @@ namespace R0bdiabl0\EmailTracker\Tests;
 
 use Orchestra\Testbench\TestCase as Orchestra;
 use R0bdiabl0\EmailTracker\EmailTrackerServiceProvider;
+use R0bdiabl0\EmailTracker\Facades\EmailTracker;
 
 abstract class TestCase extends Orchestra
 {
@@ -24,7 +25,7 @@ abstract class TestCase extends Orchestra
     protected function getPackageAliases($app): array
     {
         return [
-            'EmailTracker' => \R0bdiabl0\EmailTracker\Facades\EmailTracker::class,
+            'EmailTracker' => EmailTracker::class,
         ];
     }
 
