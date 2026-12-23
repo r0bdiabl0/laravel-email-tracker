@@ -8,11 +8,13 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Database\PostgresConnection;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Message;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use R0bdiabl0\EmailTracker\Models\SentEmail;
+use R0bdiabl0\EmailTracker\Providers\MailgunProvider;
 use R0bdiabl0\EmailTracker\Providers\PostmarkProvider;
 use R0bdiabl0\EmailTracker\Providers\SendgridProvider;
 use R0bdiabl0\EmailTracker\Tests\TestCase;
@@ -85,6 +87,37 @@ class ProviderMessageIdTest extends TestCase
         $this->assertDatabaseHas('email_bounces', ['sent_email_id' => $matching->id]);
     }
 
+    public function test_mailgun_matches_its_bracketed_api_id_to_the_webhook_id(): void
+    {
+        app(TrackedMailer::class)->enableBounceTracking();
+
+        $this->send('mailgun', new class extends AbstractTransport
+        {
+            protected function doSend(SentMessage $message): void
+            {
+                $message->setMessageId('<provider-id@example.test>');
+            }
+
+            public function __toString(): string
+            {
+                return 'test-mailgun';
+            }
+        });
+
+        $email = SentEmail::sole();
+        $request = Request::create('/', 'POST', [
+            'event-data' => [
+                'event' => 'failed',
+                'severity' => 'permanent',
+                'recipient' => $email->email,
+                'message' => ['headers' => ['message-id' => 'provider-id@example.test']],
+            ],
+        ]);
+
+        $this->assertSame(200, (new MailgunProvider)->handleWebhook($request)->getStatusCode());
+        $this->assertDatabaseHas('email_bounces', ['sent_email_id' => $email->id]);
+    }
+
     public function test_sendgrid_matches_the_api_id_before_the_original_smtp_id(): void
     {
         $attributes = [
@@ -127,6 +160,26 @@ class ProviderMessageIdTest extends TestCase
         } finally {
             DB::rollBack();
         }
+    }
+
+    public function test_postgres_builds_the_index_concurrently_on_the_prefixed_table(): void
+    {
+        $connection = new PostgresConnection(DB::connection()->getPdo(), '', 'app_', ['driver' => 'pgsql']);
+        $originalSchema = Schema::getFacadeRoot();
+        $originalPrefix = config('email-tracker.table_prefix');
+        Schema::swap($connection->getSchemaBuilder());
+        config(['email-tracker.table_prefix' => 'tracker']);
+
+        try {
+            $migration = require __DIR__.'/../../database/migrations/2024_01_01_000003_add_provider_message_id_to_sent_emails.php';
+            $statements = array_column($connection->pretend($migration->up(...)), 'query');
+        } finally {
+            Schema::swap($originalSchema);
+            config(['email-tracker.table_prefix' => $originalPrefix]);
+        }
+
+        $this->assertFalse($migration->withinTransaction);
+        $this->assertContains('create index concurrently "app_tracker_sent_emails_provider_message_id_index" on "app_tracker_sent_emails" ("provider_message_id")', $statements);
     }
 
     private function postmarkBounce(): \Symfony\Component\HttpFoundation\Response

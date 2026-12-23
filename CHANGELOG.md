@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Added a nullable, indexed provider message ID and a CI matrix for Laravel 11, 12, and 13 on supported PHP versions.
-- Added a configurable SES configuration-set header. The shipped setting defaults to no header. Published configs that omit the setting keep the legacy name.
+- Added an optional SES configuration-set header. Published configs that omit the setting keep the legacy name when an SES region is configured.
 
 ### Fixed
 

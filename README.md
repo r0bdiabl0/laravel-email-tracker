@@ -403,12 +403,14 @@ Your email provider will send event notifications (bounces, complaints, deliveri
 
 ### AWS SES Setup
 
-1. Create SNS topics for bounces, complaints, and deliveries, then subscribe the corresponding HTTPS webhook URLs.
-2. Configure your SES sending identity or configuration set to publish those events to the SNS topics. Keep SNS signature validation enabled.
-3. If you use a configuration set, set `EMAIL_TRACKER_SES_CONFIGURATION_SET` to its name. The shipped config sends no configuration-set header when this setting is empty. Older published configs that omit `providers.ses.configuration_set` still use the legacy `{env}-ses-{region}` name when an SES region is configured. Add the setting with a value of `null` to omit the header.
-4. Enable **Include original email headers** on SES identity notifications if you need to match older sends. The tracker checks `provider_message_id` first and can use the original `Message-ID` header as a fallback.
+1. Create standard SNS topics in your SES region and grant SES permission to publish to them.
+2. Subscribe the matching HTTPS webhook URLs. For a topic that carries several event types, use `/email-tracker/webhook/ses`.
+3. Publish bounce, complaint, and delivery events from your SES sending identity or configuration set. Keep SNS signature validation enabled.
+4. For identity notifications, enable **Include original email headers** if you need to match mail sent before the tracker stored provider IDs.
 
-See [Configuring Amazon SNS notifications for Amazon SES](https://docs.aws.amazon.com/ses/latest/dg/configure-sns-notifications.html).
+Set `providers.ses.configuration_set` to the name of your SES configuration set. The shipped config reads `EMAIL_TRACKER_SES_CONFIGURATION_SET` and omits `X-SES-CONFIGURATION-SET` by default. If you already published the config, add the key to use a different name or set it to `null` to omit the header. Leaving the key absent keeps `{env}-ses-{region}` when an SES region is configured.
+
+See [SES identity notifications](https://docs.aws.amazon.com/ses/latest/dg/configure-sns-notifications.html) and [SNS event destinations for SES configuration sets](https://docs.aws.amazon.com/ses/latest/dg/event-publishing-add-event-destination-sns.html).
 
 ```bash
 # Example: Create SNS subscription via AWS CLI
@@ -448,7 +450,7 @@ aws sns subscribe \
 
 1. In your Postal server dashboard, add a webhook at `https://your-app.com/email-tracker/webhook/postal`.
 2. Enable `MessageDeliveryFailed`, `MessageBounced`, and `MessageHeld`. Enable `MessageSent` to track deliveries. Held events return a `rejected` status without creating a bounce record.
-3. Set `providers.postal.public_key` to the server's public key in PEM or Postal's base64 format. The tracker uses it to verify the RSA signature in `X-Postal-Signature`. The old `webhook_key` setting is ignored and logs a deprecation warning.
+3. Set `POSTAL_WEBHOOK_PUBLIC_KEY` to your Postal server’s public key in PEM or base64 format. If you already published the config, add `public_key` under `providers.postal`. The tracker verifies `X-Postal-Signature` with this key. The deprecated `webhook_key` setting is ignored.
 
 See [Postal webhook events](https://docs.postalserver.io/developer/webhooks/).
 
@@ -456,7 +458,7 @@ See [Postal webhook events](https://docs.postalserver.io/developer/webhooks/).
 
 ### Webhook Signature Validation
 
-All providers support webhook signature validation to ensure requests are authentic:
+Each provider supports webhook verification.
 
 | Provider  | Validation Method | Required Config |
 |-----------|-------------------|-----------------|

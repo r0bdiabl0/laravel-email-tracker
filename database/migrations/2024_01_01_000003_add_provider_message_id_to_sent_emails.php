@@ -8,18 +8,47 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // PostgreSQL cannot create an index concurrently inside a transaction.
+    public $withinTransaction = false;
+
     public function up(): void
     {
-        Schema::table($this->tableName(), function (Blueprint $table) {
+        $tableName = $this->tableName();
+        $connection = Schema::getConnection();
+
+        if ($connection->getDriverName() === 'pgsql') {
+            $grammar = $connection->getSchemaGrammar();
+            $table = $grammar->wrapTable($tableName);
+            $index = $grammar->wrap($connection->getTablePrefix().$tableName.'_provider_message_id_index');
+
+            if (Schema::hasColumn($tableName, 'provider_message_id')) {
+                // An interrupted concurrent build can leave an invalid index behind.
+                $connection->statement("drop index concurrently if exists {$index}");
+            } else {
+                Schema::table($tableName, function (Blueprint $table) {
+                    $table->string('provider_message_id')->nullable();
+                });
+            }
+
+            $connection->statement("create index concurrently {$index} on {$table} (\"provider_message_id\")");
+
+            return;
+        }
+
+        Schema::table($tableName, function (Blueprint $table) {
             $table->string('provider_message_id')->nullable()->index();
         });
     }
 
     public function down(): void
     {
-        Schema::table($this->tableName(), function (Blueprint $table) {
-            $table->dropIndex(['provider_message_id']);
-        });
+        // Dropping the column also drops the index on PostgreSQL.
+        if (Schema::getConnection()->getDriverName() !== 'pgsql') {
+            Schema::table($this->tableName(), function (Blueprint $table) {
+                $table->dropIndex(['provider_message_id']);
+            });
+        }
+
         Schema::table($this->tableName(), function (Blueprint $table) {
             $table->dropColumn('provider_message_id');
         });

@@ -256,6 +256,10 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
                     ?: $providerMessageId;
             }
 
+            if ($this->provider === 'mailgun') {
+                $providerMessageId = trim($providerMessageId, '<>');
+            }
+
             if ($providerMessageId !== '' && $providerMessageId !== $sentEmail->getMessageId()
                 && ModelResolver::hasProviderMessageId($sentEmail)) {
                 $sentEmail->newModelQuery()->whereKey($sentEmail->getKey())

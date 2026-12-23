@@ -83,7 +83,7 @@ class MailgunProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = $this->findTrackedEmail($messageId, 'bounce_tracking')
+            $sentEmail = $this->findTrackedEmail($messageId, 'bounce_tracking', alternateProviderId: trim($messageId, '<>'))
                 ?? throw new ModelNotFoundException;
 
             $email = $eventData['recipient'] ?? '';
@@ -138,7 +138,7 @@ class MailgunProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = $this->findTrackedEmail($messageId, 'complaint_tracking')
+            $sentEmail = $this->findTrackedEmail($messageId, 'complaint_tracking', alternateProviderId: trim($messageId, '<>'))
                 ?? throw new ModelNotFoundException;
 
             $email = $eventData['recipient'] ?? '';
@@ -193,7 +193,7 @@ class MailgunProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = $this->findTrackedEmail($messageId, 'delivery_tracking')
+            $sentEmail = $this->findTrackedEmail($messageId, 'delivery_tracking', alternateProviderId: trim($messageId, '<>'))
                 ?? throw new ModelNotFoundException;
 
             $timestamp = isset($eventData['timestamp']) ? Carbon::createFromTimestamp($eventData['timestamp']) : now();
