@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace R0bdiabl0\EmailTracker\Transports;
 
 use GuzzleHttp\Client as HttpClient;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
 use Postal\Client;
-use Postal\HttpClientFactory;
 use Postal\Send\Message as SendMessage;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mailer\Transport\AbstractTransport;
@@ -30,8 +34,13 @@ class PostalTransport extends AbstractTransport
 {
     protected Client $client;
 
-    public function __construct(string $serverUrl, string $apiKey, float $timeout = 30)
-    {
+    public function __construct(
+        string $serverUrl,
+        string $apiKey,
+        float $timeout = 30,
+        float $connectTimeout = 3,
+        int $retries = 2,
+    ) {
         parent::__construct();
 
         if (! class_exists(Client::class) || ! class_exists(SendMessage::class)) {
@@ -40,8 +49,38 @@ class PostalTransport extends AbstractTransport
             );
         }
 
-        $options = HttpClientFactory::create($serverUrl, $apiKey)->getConfig();
-        $this->client = new Client($serverUrl, $apiKey, new HttpClient(['timeout' => $timeout] + $options));
+        $handler = HandlerStack::create();
+        $handler->push(Middleware::retry(self::retryDecider($retries), static fn (): int => 200));
+
+        $this->client = new Client($serverUrl, $apiKey, new HttpClient([
+            'base_uri' => "{$serverUrl}/api/v1/",
+            'headers' => ['X-Server-API-Key' => $apiKey],
+            'handler' => $handler,
+            'timeout' => $timeout,
+            'connect_timeout' => $connectTimeout,
+        ]));
+    }
+
+    public static function retryDecider(int $maxRetries): callable
+    {
+        return static function (
+            int $retries,
+            RequestInterface $request,
+            ?ResponseInterface $response = null,
+            ?\Throwable $exception = null,
+        ) use ($maxRetries): bool {
+            if ($retries >= $maxRetries || $response !== null || ! $exception instanceof ConnectException) {
+                return false;
+            }
+
+            $context = $exception->getHandlerContext();
+
+            return match ($context['errno'] ?? null) {
+                6, 7, 35 => true, // DNS, connection, or TLS setup failed.
+                28 => in_array($context['size_upload'] ?? null, [0, 0.0], true),
+                default => false,
+            };
+        };
     }
 
     protected function doSend(SentMessage $message): void

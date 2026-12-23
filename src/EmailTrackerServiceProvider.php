@@ -147,7 +147,13 @@ class EmailTrackerServiceProvider extends ServiceProvider
                 throw new \InvalidArgumentException('Postal server URL and API key required. Use server_url (not url) in mail config, or set POSTAL_URL and POSTAL_API_KEY in your .env file.');
             }
 
-            return new PostalTransport($serverUrl, $apiKey, (float) ($config['timeout'] ?? 30));
+            return new PostalTransport(
+                $serverUrl,
+                $apiKey,
+                (float) ($config['timeout'] ?? 30),
+                (float) ($config['connect_timeout'] ?? 3),
+                (int) ($config['retries'] ?? 2),
+            );
         });
     }
 
