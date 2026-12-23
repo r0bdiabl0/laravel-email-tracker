@@ -83,10 +83,8 @@ class ResendProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('bounce_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($data['email_id'] ?? $messageId, 'bounce_tracking', $messageId)
+                ?? throw new ModelNotFoundException;
 
             $email = $data['to'][0] ?? '';
 
@@ -140,10 +138,8 @@ class ResendProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('complaint_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($data['email_id'] ?? $messageId, 'complaint_tracking', $messageId)
+                ?? throw new ModelNotFoundException;
 
             $email = $data['to'][0] ?? '';
 
@@ -197,10 +193,8 @@ class ResendProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('delivery_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($data['email_id'] ?? $messageId, 'delivery_tracking', $messageId)
+                ?? throw new ModelNotFoundException;
 
             $timestamp = isset($data['created_at']) ? Carbon::parse($data['created_at']) : now();
             $sentEmail->setDeliveredAt($timestamp);

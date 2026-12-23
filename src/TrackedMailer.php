@@ -6,11 +6,13 @@ namespace R0bdiabl0\EmailTracker;
 
 use Closure;
 use Illuminate\Contracts\Mail\Mailable as MailableContract;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Mail\Mailer;
 use Illuminate\Mail\SentMessage;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use PDOException;
 use R0bdiabl0\EmailTracker\Contracts\SentEmailContract;
 use R0bdiabl0\EmailTracker\Contracts\TrackedMailerInterface;
 use R0bdiabl0\EmailTracker\Contracts\UnsubscribeUrlGenerator;
@@ -24,6 +26,7 @@ use R0bdiabl0\EmailTracker\Services\EmailValidator;
 use Symfony\Component\Mailer\Transport\TransportInterface;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Mime\Header\Headers;
+use Symfony\Component\Mime\Message;
 use Throwable;
 
 class TrackedMailer extends Mailer implements TrackedMailerInterface
@@ -245,6 +248,39 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
         // in Laravel's Illuminate\Mail\SentMessage for type compatibility
         $symfonySentMessage = parent::sendSymfonyMessage($message);
 
+        if ($symfonySentMessage && $sentEmail instanceof Model) {
+            $providerMessageId = $symfonySentMessage->getMessageId();
+            $original = $symfonySentMessage->getOriginalMessage();
+
+            if ($this->provider === 'ses' && $original instanceof Message) {
+                $providerMessageId = $original->getHeaders()->get('X-SES-Message-ID')?->getBodyAsString()
+                    ?: $providerMessageId;
+            }
+
+            if ($this->provider === 'mailgun') {
+                $providerMessageId = trim($providerMessageId, '<>');
+            }
+
+            if ($providerMessageId !== '' && $providerMessageId !== $sentEmail->getMessageId()) {
+                try {
+                    $query = $sentEmail->newModelQuery()->whereKey($sentEmail->getKey());
+                    $query->withSavepointIfNeeded(function () use ($query, $sentEmail, $providerMessageId) {
+                        if (ModelResolver::hasProviderMessageId($sentEmail)) {
+                            $query->update(['provider_message_id' => $providerMessageId]);
+                            $sentEmail->setAttribute('provider_message_id', $providerMessageId)
+                                ->syncOriginalAttribute('provider_message_id');
+                        }
+                    });
+                } catch (PDOException $e) {
+                    $logPrefix = config('email-tracker.log_prefix', 'EMAIL-TRACKER');
+                    Log::warning("{$logPrefix} Email was accepted, but its provider message ID could not be saved.", [
+                        'sent_email_id' => $sentEmail->getKey(),
+                        'database_error_code' => $e->getCode(),
+                    ]);
+                }
+            }
+        }
+
         $this->sendEvent($sentEmail);
 
         return $symfonySentMessage ? new SentMessage($symfonySentMessage) : null;
@@ -260,7 +296,7 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
         // Add SES configuration set header if using SES
         if ($this->provider === 'ses') {
             $configSetName = $this->getConfigurationSetName();
-            if ($configSetName) {
+            if ($configSetName !== null && $configSetName !== '') {
                 $headers->addTextHeader('X-SES-CONFIGURATION-SET', $configSetName);
             }
         }
@@ -316,6 +352,13 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
      */
     protected function getConfigurationSetName(): ?string
     {
+        $configurationSet = config('email-tracker.providers.ses.configuration_set', 'legacy');
+        if ($configurationSet !== 'legacy') {
+            return is_string($configurationSet) && $configurationSet !== '' && $configurationSet !== 'none'
+                ? $configurationSet
+                : null;
+        }
+
         $region = config('services.ses.region');
 
         if (! $region) {

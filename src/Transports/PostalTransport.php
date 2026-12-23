@@ -11,6 +11,7 @@ use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mailer\Transport\AbstractTransport;
 use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
+use Symfony\Component\Mime\Message;
 use Symfony\Component\Mime\MessageConverter;
 
 /**
@@ -33,7 +34,7 @@ class PostalTransport extends AbstractTransport
 
         if (! class_exists(Client::class) || ! class_exists(SendMessage::class)) {
             throw new \RuntimeException(
-                'The Postal SDK is not installed. Please run: composer require postal/postal'
+                'The Postal SDK is not installed. Please run: composer require postal/postal',
             );
         }
 
@@ -42,20 +43,27 @@ class PostalTransport extends AbstractTransport
 
     protected function doSend(SentMessage $message): void
     {
-        $email = MessageConverter::toEmail($message->getOriginalMessage());
+        $original = $message->getOriginalMessage();
+        if (! $original instanceof Message) {
+            throw new TransportException('Postal requires a MIME message');
+        }
+        $email = MessageConverter::toEmail($original);
 
         try {
             $postalMessage = $this->buildMessage($email);
 
             $response = $this->client->send->message($postalMessage);
 
-            // Postal returns message details including the message_id
-            // The TrackedMailer already sets its own message_id for tracking
+            $recipient = $email->getTo()[0] ?? null;
+            $result = $recipient ? ($response->recipients()[strtolower($recipient->getAddress())] ?? null) : null;
+            if ($result !== null) {
+                $message->setMessageId((string) $result->id);
+            }
         } catch (\Exception $e) {
             throw new TransportException(
                 sprintf('Unable to send email via Postal: %s', $e->getMessage()),
                 0,
-                $e
+                $e,
             );
         }
     }
@@ -65,7 +73,7 @@ class PostalTransport extends AbstractTransport
      */
     protected function buildMessage(Email $email): SendMessage
     {
-        $message = new SendMessage($this->client);
+        $message = new SendMessage;
 
         // From address
         $from = $email->getFrom()[0] ?? null;
@@ -117,7 +125,7 @@ class PostalTransport extends AbstractTransport
             $message->attach(
                 $attachment->getFilename() ?? 'attachment',
                 $attachment->getMediaType().'/'.$attachment->getMediaSubtype(),
-                $attachment->getBody()
+                $attachment->getBody(),
             );
         }
 
@@ -138,13 +146,10 @@ class PostalTransport extends AbstractTransport
 
     /**
      * Add custom headers to the Postal message.
-     *
-     * Includes the Message-ID for webhook correlation - Postal includes
-     * custom headers in webhook payloads.
      */
     protected function addCustomHeaders(SendMessage $message, Email $email): void
     {
-        // Include Message-ID for webhook correlation
+        // Preserve the tracker ID for consumers of the original email headers.
         $messageIdHeader = $email->getHeaders()->get('Message-ID');
         if ($messageIdHeader) {
             $message->header('X-Message-ID', $messageIdHeader->getBodyAsString());

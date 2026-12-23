@@ -6,6 +6,7 @@ namespace R0bdiabl0\EmailTracker;
 
 use Closure;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use R0bdiabl0\EmailTracker\Contracts\SentEmailContract;
 use R0bdiabl0\EmailTracker\Events\EmailSentEvent;
@@ -140,9 +141,9 @@ trait TrackedMailerTrait
 
             if (config('email-tracker.debug')) {
                 $logPrefix = config('email-tracker.log_prefix', 'EMAIL-TRACKER');
-                \Illuminate\Support\Facades\Log::debug(
+                Log::debug(
                     "{$logPrefix} No dedicated mailer for provider '{$provider}', using default transport",
-                    ['error' => $e->getMessage()]
+                    ['error' => $e->getMessage()],
                 );
             }
 

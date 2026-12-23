@@ -6,6 +6,7 @@ namespace R0bdiabl0\EmailTracker\Providers;
 
 use Carbon\Carbon;
 use Exception;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -114,10 +115,8 @@ class SendgridProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('bounce_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findSendgridEmail($eventData, $messageId, 'bounce_tracking')
+                ?? throw new ModelNotFoundException;
 
             $email = $eventData['email'] ?? '';
 
@@ -170,10 +169,8 @@ class SendgridProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('complaint_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findSendgridEmail($eventData, $messageId, 'complaint_tracking')
+                ?? throw new ModelNotFoundException;
 
             $email = $eventData['email'] ?? '';
 
@@ -226,10 +223,8 @@ class SendgridProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('delivery_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findSendgridEmail($eventData, $messageId, 'delivery_tracking')
+                ?? throw new ModelNotFoundException;
 
             $timestamp = isset($eventData['timestamp']) ? Carbon::createFromTimestamp($eventData['timestamp']) : now();
             $sentEmail->setDeliveredAt($timestamp);
@@ -264,10 +259,8 @@ class SendgridProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('bounce_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findSendgridEmail($eventData, $messageId, 'bounce_tracking')
+                ?? throw new ModelNotFoundException;
 
             $email = $eventData['email'] ?? '';
             $reason = $eventData['reason'] ?? 'Unknown';
@@ -343,6 +336,16 @@ class SendgridProvider extends AbstractProvider
 
         // Fallback: smtp-id (the original Message-ID header)
         return $eventData['smtp-id'] ?? null;
+    }
+
+    private function findSendgridEmail(array $eventData, string $messageId, string $trackingColumn): ?Model
+    {
+        $smtpId = isset($eventData['smtp-id']) ? trim($eventData['smtp-id'], '<>') : null;
+        $eventId = $eventData['sg_message_id'] ?? $messageId;
+        // SendGrid appends routing information to the ID returned by its send API.
+        $apiId = preg_replace('/\.(?:filter|recvd).*$/', '', $eventId);
+
+        return $this->findTrackedEmail($messageId, $trackingColumn, $smtpId, $apiId);
     }
 
     /**

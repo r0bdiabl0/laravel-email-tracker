@@ -52,7 +52,7 @@ class MetadataStorageTest extends TestCase
         $this->assertSame('Permanent', $bounce->metadata['bounce']['bounceType']);
         $this->assertSame(
             'smtp; 550 5.1.1 The email account does not exist',
-            $bounce->metadata['bounce']['bouncedRecipients'][0]['diagnosticCode']
+            $bounce->metadata['bounce']['bouncedRecipients'][0]['diagnosticCode'],
         );
 
         // Verify it persists to database and can be retrieved

@@ -66,7 +66,7 @@ A **multi-provider email tracking and bounce management package** for Laravel 11
 ## Requirements
 
 - PHP 8.2+
-- Laravel 11.0+
+- Laravel 12 and 13 are tested. Laravel 11 has reached end of life and remains in the 1.x Composer constraints.
 - An email provider account (AWS SES, Resend, Postal, Mailgun, SendGrid, or Postmark)
 
 ## Installation
@@ -129,12 +129,13 @@ EMAIL_TRACKER_POSTMARK_ENABLED=false
 
 # AWS SES specific settings
 EMAIL_TRACKER_SNS_VALIDATOR=true              # Validate SNS message signatures (recommended)
+EMAIL_TRACKER_SES_CONFIGURATION_SET=legacy   # Use none to omit the header
 
-# Webhook signing secrets (provider-specific)
+# Webhook verification settings (provider-specific)
 RESEND_WEBHOOK_SECRET=whsec_...               # Resend: Svix webhook signature
 MAILGUN_WEBHOOK_SIGNING_KEY=key-...           # Mailgun: HMAC-SHA256 signing key
 SENDGRID_VERIFICATION_KEY="-----BEGIN..."     # SendGrid: ECDSA public key (PEM format)
-POSTAL_WEBHOOK_KEY=your-secret-key            # Postal: X-Postal-Webhook-Key header
+POSTAL_WEBHOOK_PUBLIC_KEY=your-public-key     # Postal server public key (PEM or base64)
 POSTMARK_WEBHOOK_TOKEN=your-token             # Postmark: X-Postmark-Webhook-Token header
 
 # =============================================================================
@@ -402,10 +403,14 @@ Your email provider will send event notifications (bounces, complaints, deliveri
 
 ### AWS SES Setup
 
-1. Create SNS topics for bounces, complaints, and deliveries in AWS Console
-2. Add HTTPS subscriptions pointing to your webhook URLs
-3. Configure your SES domain/email to publish to these SNS topics
-4. The package automatically validates SNS message signatures
+1. Create standard SNS topics in your SES region and grant SES permission to publish to them.
+2. Subscribe the matching HTTPS webhook URLs. For a topic that carries several event types, use `/email-tracker/webhook/ses`.
+3. Publish bounce, complaint, and delivery events from your SES sending identity or configuration set. Keep SNS signature validation enabled.
+4. For identity notifications, enable **Include original email headers** if you need to match mail sent before the tracker stored provider IDs.
+
+The shipped config sends `X-SES-CONFIGURATION-SET` with the generated `{env}-ses-{region}` name when an SES region is configured. This also applies when an older published config lacks `configuration_set`. Use `legacy` to select that behavior explicitly. Set `providers.ses.configuration_set` to `''`, `false`, `'none'`, or `null` to omit the header. Any other string is used as the configuration-set name. The shipped config reads `EMAIL_TRACKER_SES_CONFIGURATION_SET`.
+
+See [SES identity notifications](https://docs.aws.amazon.com/ses/latest/dg/configure-sns-notifications.html) and [SNS event destinations for SES configuration sets](https://docs.aws.amazon.com/ses/latest/dg/event-publishing-add-event-destination-sns.html).
 
 ```bash
 # Example: Create SNS subscription via AWS CLI
@@ -443,26 +448,28 @@ aws sns subscribe \
 
 ### Postal Setup
 
-1. Go to your Postal server admin panel
-2. Add a webhook endpoint pointing to `https://your-app.com/email-tracker/webhook/postal`
-3. Configure the shared secret key in your `.env`
+1. In your Postal server dashboard, add a webhook at `https://your-app.com/email-tracker/webhook/postal`.
+2. Enable `MessageDeliveryFailed`, `MessageBounced`, and `MessageHeld`. Enable `MessageSent` to track deliveries. Held events are acknowledged with `status: rejected` and leave bounce records untouched.
+3. Get the webhook signing public key from the `p=` value displayed by `postal default-dkim-record`. Set `POSTAL_WEBHOOK_PUBLIC_KEY` to that value without the `p=` prefix or trailing semicolon, or use its PEM form. If you already published the config, add `public_key` under `providers.postal`. The public key verifies `X-Postal-Signature`. Postal webhooks are rejected if you configure only `webhook_key`. Unsigned webhooks are accepted only when neither key is configured.
+
+See [Postal webhook events](https://docs.postalserver.io/developer/webhooks/) and [Postal’s webhook signing key notes](https://github.com/postalserver/postal/issues/432).
 
 ## Security Considerations
 
 ### Webhook Signature Validation
 
-All providers support webhook signature validation to ensure requests are authentic:
+Each provider supports webhook verification.
 
 | Provider  | Validation Method | Required Config |
 |-----------|-------------------|-----------------|
-| AWS SES   | SNS certificate validation | Automatic |
+| AWS SES   | SNS certificate validation | `sns_validator` (enabled by default) |
 | Resend    | Svix HMAC-SHA256 | `webhook_secret` |
 | Mailgun   | HMAC-SHA256 | `webhook_signing_key` |
 | SendGrid  | ECDSA P-256 | `verification_key` |
 | Postmark  | Header token or Basic Auth | `webhook_token` |
-| Postal    | Header token | `webhook_key` |
+| Postal    | RSA signature | `public_key` |
 
-**Important**: In development, validation is skipped if no secret is configured. In production, always configure your webhook secrets.
+SES validates SNS signatures by default. Resend, Mailgun, SendGrid, Postmark, and Postal skip verification when their signing or authentication setting is empty, in every environment. Configure verification for every provider you use in production.
 
 ### Protecting Webhook Routes
 
@@ -790,7 +797,8 @@ The package creates the following tables (with optional prefix):
 |--------|------|-------------|
 | id | bigint | Primary key |
 | provider | string | Email provider (ses, resend, etc.) |
-| message_id | string | Provider's message ID |
+| message_id | string | Original Message-ID generated by the tracker |
+| provider_message_id | nullable string | Indexed ID returned by the provider or transport, when available |
 | email | string | Recipient email address |
 | batch_id | bigint | Optional batch reference |
 | sent_at | timestamp | When email was sent |

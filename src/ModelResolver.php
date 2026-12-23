@@ -4,11 +4,29 @@ declare(strict_types=1);
 
 namespace R0bdiabl0\EmailTracker;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 
 class ModelResolver
 {
+    /** @internal */
+    public static function hasProviderMessageId(Model $model): bool
+    {
+        static $columns = new \WeakMap;
+
+        $connection = $model->getConnection();
+        $table = $model->getTable();
+        $tables = $columns[$connection] ?? [];
+
+        if (! array_key_exists($table, $tables)) {
+            $tables[$table] = $connection->getSchemaBuilder()->hasColumn($table, 'provider_message_id');
+            $columns[$connection] = $tables;
+        }
+
+        return $tables[$table];
+    }
+
     /**
      * Get the model class for a given model type.
      *
@@ -58,7 +76,7 @@ class ModelResolver
      *
      * @param  string  $model  The model type key
      *
-     * @return \Illuminate\Database\Eloquent\Builder
+     * @return Builder
      */
     public static function query(string $model)
     {

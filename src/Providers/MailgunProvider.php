@@ -83,10 +83,8 @@ class MailgunProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('bounce_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($messageId, 'bounce_tracking', alternateProviderId: trim($messageId, '<>'))
+                ?? throw new ModelNotFoundException;
 
             $email = $eventData['recipient'] ?? '';
 
@@ -140,10 +138,8 @@ class MailgunProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('complaint_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($messageId, 'complaint_tracking', alternateProviderId: trim($messageId, '<>'))
+                ?? throw new ModelNotFoundException;
 
             $email = $eventData['recipient'] ?? '';
 
@@ -197,10 +193,8 @@ class MailgunProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('delivery_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($messageId, 'delivery_tracking', alternateProviderId: trim($messageId, '<>'))
+                ?? throw new ModelNotFoundException;
 
             $timestamp = isset($eventData['timestamp']) ? Carbon::createFromTimestamp($eventData['timestamp']) : now();
             $sentEmail->setDeliveredAt($timestamp);

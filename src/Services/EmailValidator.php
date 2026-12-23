@@ -46,7 +46,8 @@ class EmailValidator
      *
      * @param  string  $email  Email address to check
      * @param  string|null  $provider  Optional provider to check against
-     * @return string|null  The suppression reason, or null if not blocked
+     *
+     * @return string|null The suppression reason, or null if not blocked
      */
     public static function getBlockReason(string $email, ?string $provider = null): ?string
     {

@@ -80,10 +80,8 @@ class PostmarkProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('bounce_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($messageId, 'bounce_tracking')
+                ?? throw new ModelNotFoundException;
 
             $email = $payload['Email'] ?? '';
 
@@ -136,10 +134,8 @@ class PostmarkProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('complaint_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($messageId, 'complaint_tracking')
+                ?? throw new ModelNotFoundException;
 
             $email = $payload['Email'] ?? '';
 
@@ -193,10 +189,8 @@ class PostmarkProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $messageId)
-                ->where('delivery_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($messageId, 'delivery_tracking')
+                ?? throw new ModelNotFoundException;
 
             $timestamp = isset($payload['DeliveredAt']) ? Carbon::parse($payload['DeliveredAt']) : now();
             $sentEmail->setDeliveredAt($timestamp);

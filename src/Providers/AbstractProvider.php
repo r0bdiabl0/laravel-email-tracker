@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace R0bdiabl0\EmailTracker\Providers;
 
 use Exception;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,6 +19,46 @@ use R0bdiabl0\EmailTracker\ModelResolver;
 
 abstract class AbstractProvider implements EmailProviderInterface
 {
+    protected function findTrackedEmail(
+        string $messageId,
+        string $trackingColumn,
+        ?string $fallbackId = null,
+        ?string $alternateProviderId = null,
+    ): ?Model {
+        return $this->findEmailByMessageId($messageId, $trackingColumn, $fallbackId, $alternateProviderId);
+    }
+
+    protected function findEmailByMessageId(
+        string $messageId,
+        ?string $trackingColumn = null,
+        ?string $fallbackId = null,
+        ?string $alternateProviderId = null,
+    ): ?Model {
+        $query = ModelResolver::query('sent_email');
+        if ($trackingColumn !== null) {
+            $query->where($trackingColumn, true);
+        }
+
+        if ($messageId !== '' && ModelResolver::hasProviderMessageId($query->getModel())) {
+            $providerQuery = (clone $query)->where('provider', $this->getName());
+            $matched = (clone $providerQuery)->where('provider_message_id', $messageId)->first();
+
+            if ($matched === null && $alternateProviderId && $alternateProviderId !== $messageId) {
+                $matched = $providerQuery->where('provider_message_id', $alternateProviderId)->first();
+            }
+
+            if ($matched !== null) {
+                return $matched;
+            }
+        }
+
+        $matched = $messageId !== '' ? (clone $query)->where('message_id', $messageId)->first() : null;
+
+        return $matched ?? ($fallbackId && $fallbackId !== $messageId
+            ? $query->where('message_id', $fallbackId)->first()
+            : null);
+    }
+
     /**
      * Get the provider name identifier.
      */
@@ -101,10 +142,8 @@ abstract class AbstractProvider implements EmailProviderInterface
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $data->messageId)
-                ->where('bounce_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($data->messageId, 'bounce_tracking')
+                ?? throw new ModelNotFoundException;
 
             $storeMetadata = config('email-tracker.store_metadata', false);
 
@@ -160,10 +199,8 @@ abstract class AbstractProvider implements EmailProviderInterface
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $data->messageId)
-                ->where('complaint_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($data->messageId, 'complaint_tracking')
+                ?? throw new ModelNotFoundException;
 
             $storeMetadata = config('email-tracker.store_metadata', false);
 
@@ -219,10 +256,8 @@ abstract class AbstractProvider implements EmailProviderInterface
         }
 
         try {
-            $sentEmail = ModelResolver::get('sent_email')::query()
-                ->where('message_id', $data->messageId)
-                ->where('delivery_tracking', true)
-                ->firstOrFail();
+            $sentEmail = $this->findTrackedEmail($data->messageId, 'delivery_tracking')
+                ?? throw new ModelNotFoundException;
 
             $sentEmail->setDeliveredAt($data->timestamp ?? now());
 
