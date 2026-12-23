@@ -265,7 +265,7 @@ class PostalProvider extends AbstractProvider
         $publicKey = trim((string) $this->getConfig('public_key'));
         if ($publicKey === '') {
             if ((string) $this->getConfig('webhook_key') === '') {
-                return true;
+                return (bool) config('email-tracker.webhooks.allow_unsigned', true);
             }
 
             static $loggedMissingPublicKey = false;

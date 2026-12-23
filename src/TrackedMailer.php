@@ -6,6 +6,8 @@ namespace R0bdiabl0\EmailTracker;
 
 use Closure;
 use Illuminate\Contracts\Mail\Mailable as MailableContract;
+use Illuminate\Contracts\Queue\Factory as QueueFactory;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Mail\Mailer;
 use Illuminate\Mail\SentMessage;
@@ -13,6 +15,7 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use PDOException;
+use R0bdiabl0\EmailTracker\Contracts\BatchContract;
 use R0bdiabl0\EmailTracker\Contracts\SentEmailContract;
 use R0bdiabl0\EmailTracker\Contracts\TrackedMailerInterface;
 use R0bdiabl0\EmailTracker\Contracts\UnsubscribeUrlGenerator;
@@ -22,6 +25,7 @@ use R0bdiabl0\EmailTracker\Exceptions\InvalidSenderAddressException;
 use R0bdiabl0\EmailTracker\Exceptions\MaximumSendingRateExceededException;
 use R0bdiabl0\EmailTracker\Exceptions\SendFailedException;
 use R0bdiabl0\EmailTracker\Exceptions\TemporaryServiceFailureException;
+use R0bdiabl0\EmailTracker\Jobs\SendTrackedMailable;
 use R0bdiabl0\EmailTracker\Services\EmailValidator;
 use Symfony\Component\Mailer\Transport\TransportInterface;
 use Symfony\Component\Mime\Email;
@@ -38,6 +42,114 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
      * The original transport (used when resetting provider).
      */
     protected ?TransportInterface $originalTransport = null;
+
+    /**
+     * Start a new send with the configured defaults, independently of this mailer.
+     */
+    public function fresh(): static
+    {
+        $mailer = clone $this;
+        $mailer->disableAllTracking();
+        $mailer->batch = null;
+        $mailer->initMessageCallback = null;
+        $mailer->lastSentMessage = null;
+        $mailer->setProvider(config('email-tracker.default_provider', 'ses'));
+
+        return $mailer;
+    }
+
+    public function queue($view, $queue = null)
+    {
+        if (! $view instanceof MailableContract) {
+            throw new \InvalidArgumentException('Only mailables may be queued.');
+        }
+
+        return $this->dispatchTrackedMailable($view, $queue, $view->delay ?? null);
+    }
+
+    public function later($delay, $view, $queue = null)
+    {
+        if (! $view instanceof MailableContract) {
+            throw new \InvalidArgumentException('Only mailables may be queued.');
+        }
+
+        return $this->dispatchTrackedMailable($view, $queue, $delay);
+    }
+
+    protected function dispatchTrackedMailable(MailableContract $mailable, $queue, $delay)
+    {
+        $mailable->mailer($this->name);
+        $job = new SendTrackedMailable($mailable, $this->provider, $this->trackingSettings(), $this->getBatchId());
+        $job->through(array_merge(
+            method_exists($mailable, 'middleware') ? $mailable->middleware() : [],
+            $mailable->middleware ?? [],
+        ));
+
+        if ($queue !== null) {
+            $job->onQueue($queue);
+        }
+
+        // Match Mailable::newQueuedJob(). Guards keep older Laravel 12 minors working.
+        $messageGroup = (property_exists($mailable, 'messageGroup') ? $mailable->messageGroup : null)
+            ?? (method_exists($mailable, 'messageGroup') ? $mailable->messageGroup() : null);
+        $deduplicator = property_exists($mailable, 'deduplicator') ? $mailable->deduplicator : null;
+
+        if ($deduplicator === null && method_exists($mailable, 'deduplicationId')) {
+            /** @phpstan-ignore callable.nonNativeMethod */
+            $deduplicator = $mailable->deduplicationId(...);
+        }
+
+        $this->applyLaravelQueueOptions($job, $messageGroup, $deduplicator);
+
+        // Laravel leaves the queue factory unset until setQueue() is called.
+        /** @var QueueFactory|null $queueFactory */
+        $queueFactory = $this->queue;
+        $connection = ($queueFactory ?? app(QueueFactory::class))->connection($job->connection);
+
+        return $delay === null
+            ? $connection->pushOn($job->queue, $job)
+            : $connection->laterOn($job->queue, $delay, $job->delay($delay));
+    }
+
+    /**
+     * Apply queue group and deduplication when this Laravel version's job supports them.
+     *
+     * The job argument is typed as object so the method_exists checks stay valid on
+     * Laravel 12 minors that do not have these methods yet.
+     */
+    private function applyLaravelQueueOptions(object $job, mixed $messageGroup, mixed $deduplicator): void
+    {
+        if (method_exists($job, 'onGroup')) {
+            /** @phpstan-ignore method.notFound */
+            $job->onGroup($messageGroup);
+        }
+
+        if (method_exists($job, 'withDeduplicator')) {
+            /** @phpstan-ignore method.notFound */
+            $job->withDeduplicator($deduplicator);
+        }
+    }
+
+    /** @internal */
+    public function sendQueued(MailableContract $mailable, string $provider, array $settings, ?int $batchId): void
+    {
+        $mailer = $this->fresh();
+        $mailer->setProvider($provider);
+
+        foreach (array_keys($mailer->trackingSettings()) as $option) {
+            $mailer->{$option} = $settings[$option];
+        }
+
+        if ($batchId !== null) {
+            $batch = ModelResolver::query('batch')->find($batchId);
+            if ($batch instanceof BatchContract) {
+                $mailer->batch = $batch;
+            }
+        }
+
+        $mailer->checkMailableSuppression($mailable);
+        $mailable->send($mailer);
+    }
 
     /**
      * Handle send exceptions and throw appropriate typed exceptions.
@@ -156,6 +268,12 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
         // Check suppression for all recipients before sending
         $this->checkMailableSuppression($mailable);
 
+        if ($mailable instanceof ShouldQueue) {
+            $this->queue($mailable);
+
+            return null;
+        }
+
         return parent::sendMailable($mailable);
     }
 
@@ -242,7 +360,12 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
 
         $message->setHeaders($this->appendToHeaders($message->getHeaders(), $sentEmail));
 
-        $message->html($this->setupTracking((string) $message->getHtmlBody(), $sentEmail));
+        $html = $message->getHtmlBody();
+        if ($html !== null) {
+            $message->html($this->setupTracking((string) $html, $sentEmail));
+        } else {
+            $this->batch = null;
+        }
 
         // Parent returns Symfony\Component\Mailer\SentMessage, we need to wrap it
         // in Laravel's Illuminate\Mail\SentMessage for type compatibility
@@ -302,7 +425,7 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
         }
 
         // Add List-Unsubscribe headers (RFC 8058) if enabled
-        if ($this->shouldAddUnsubscribeHeaders()) {
+        if (! $headers->has('List-Unsubscribe') && $this->shouldAddUnsubscribeHeaders()) {
             $this->addUnsubscribeHeaders($headers, $email);
         }
 

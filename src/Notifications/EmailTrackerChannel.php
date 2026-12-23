@@ -5,9 +5,14 @@ declare(strict_types=1);
 namespace R0bdiabl0\EmailTracker\Notifications;
 
 use Illuminate\Contracts\Mail\Mailable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Mail\Mailable as LaravelMailable;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Str;
 use R0bdiabl0\EmailTracker\Facades\EmailTracker;
 use R0bdiabl0\EmailTracker\Services\EmailValidator;
+use Symfony\Component\Mime\Email;
 
 /**
  * Optional notification channel for tracked email sending.
@@ -64,8 +69,10 @@ class EmailTrackerChannel
         }
 
         try {
+            $route = $this->getMailRoute($notifiable);
+            $name = is_array($route) ? ($route[$recipient] ?? null) : null;
             $result = EmailTracker::enableAllTracking()
-                ->to($recipient)
+                ->to($recipient, $name)
                 ->send($mailable);
 
             $this->afterSend($notifiable, $notification, $result);
@@ -97,12 +104,65 @@ class EmailTrackerChannel
                 return $mailMessage;
             }
 
-            // Otherwise it's a MailMessage, which we can't use directly
-            // The user should implement toEmailTracker() returning a Mailable
-            return null;
+            if ($mailMessage instanceof MailMessage) {
+                return $this->toMailable($mailMessage, $notification);
+            }
         }
 
         return null;
+    }
+
+    private function toMailable(MailMessage $message, Notification $notification): LaravelMailable
+    {
+        $mailable = new LaravelMailable;
+        $data = array_merge($message->data(), [
+            '__laravel_notification_id' => $notification->id,
+            '__laravel_notification' => $notification::class,
+            '__laravel_notification_queued' => $notification instanceof ShouldQueue,
+        ]);
+
+        if ($message->view) {
+            $mailable->view($message->view, $data);
+        } else {
+            $mailable->markdown($message->markdown, $data);
+            $mailable->theme = $message->theme;
+        }
+
+        $mailable->subject($message->subject ?: Str::title(Str::snake(class_basename($notification), ' ')));
+
+        if ($message->from) {
+            $mailable->from($message->from[0], $message->from[1] ?? null);
+        }
+
+        foreach (['cc', 'bcc', 'replyTo'] as $type) {
+            foreach ($message->{$type} as $address) {
+                $mailable->{$type}($address[0], $address[1] ?? null);
+            }
+        }
+
+        foreach ($message->attachments as $attachment) {
+            $mailable->attach($attachment['file'], $attachment['options']);
+        }
+
+        foreach ($message->rawAttachments as $attachment) {
+            $mailable->attachData($attachment['data'], $attachment['name'], $attachment['options']);
+        }
+
+        foreach ($message->tags as $tag) {
+            $mailable->tag($tag);
+        }
+
+        $mailable->metadata($message->metadata);
+
+        if ($message->priority !== null) {
+            $mailable->withSymfonyMessage(fn (Email $email) => $email->priority($message->priority));
+        }
+
+        foreach ($message->callbacks as $callback) {
+            $mailable->withSymfonyMessage($callback);
+        }
+
+        return $mailable;
     }
 
     /**
@@ -112,14 +172,15 @@ class EmailTrackerChannel
      */
     protected function getRecipient($notifiable): ?string
     {
-        // Try routeNotificationFor first
-        if (method_exists($notifiable, 'routeNotificationFor')) {
-            $route = $notifiable->routeNotificationFor('email-tracker')
-                ?? $notifiable->routeNotificationFor('mail');
+        $route = $this->getMailRoute($notifiable);
+        if (is_array($route) && $route !== []) {
+            $key = array_key_first($route);
 
-            if ($route) {
-                return is_array($route) ? $route[0] : $route;
-            }
+            return is_string($key) ? $key : $route[$key];
+        }
+
+        if (is_string($route) && $route !== '') {
+            return $route;
         }
 
         // Fall back to email property
@@ -128,6 +189,13 @@ class EmailTrackerChannel
         }
 
         return null;
+    }
+
+    private function getMailRoute($notifiable)
+    {
+        return method_exists($notifiable, 'routeNotificationFor')
+            ? ($notifiable->routeNotificationFor('email-tracker') ?? $notifiable->routeNotificationFor('mail'))
+            : null;
     }
 
     /**

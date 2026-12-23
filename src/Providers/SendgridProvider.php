@@ -407,8 +407,7 @@ class SendgridProvider extends AbstractProvider
         $verificationKey = $this->getConfig('verification_key');
 
         if (! $verificationKey) {
-            // If no key configured, skip validation (development mode)
-            return true;
+            return (bool) config('email-tracker.webhooks.allow_unsigned', true);
         }
 
         $signature = $request->header('X-Twilio-Email-Event-Webhook-Signature');

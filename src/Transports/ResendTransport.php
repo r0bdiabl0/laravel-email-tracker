@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace R0bdiabl0\EmailTracker\Transports;
 
-use Resend;
+use GuzzleHttp\Client as HttpClient;
 use Resend\Client;
+use Resend\Transporters\HttpTransporter;
+use Resend\ValueObjects\ApiKey;
+use Resend\ValueObjects\Transporter\BaseUri;
+use Resend\ValueObjects\Transporter\Headers;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mailer\Transport\AbstractTransport;
@@ -28,7 +32,7 @@ class ResendTransport extends AbstractTransport
 {
     protected Client $client;
 
-    public function __construct(string $apiKey)
+    public function __construct(string $apiKey, float $timeout = 30)
     {
         parent::__construct();
 
@@ -38,7 +42,11 @@ class ResendTransport extends AbstractTransport
             );
         }
 
-        $this->client = Resend::client($apiKey);
+        $this->client = new Client(new HttpTransporter(
+            new HttpClient(['timeout' => $timeout]),
+            BaseUri::from(getenv('RESEND_BASE_URL') ?: 'api.resend.com'),
+            Headers::withAuthorization(ApiKey::from($apiKey)),
+        ));
     }
 
     protected function doSend(SentMessage $message): void

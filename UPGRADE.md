@@ -1,5 +1,16 @@
 # Upgrading
 
+## Upgrading from 1.8 to 1.9
+
+No migration or configuration change is required to upgrade from 1.8. The new settings and APIs are optional.
+
+- Set `unsubscribe.get_shows_confirmation` to `true` to require POST after a browser confirmation.
+- Set `webhooks.allow_unsigned` to `false` to reject webhooks the package cannot verify.
+- Set `timeout` on a Postal or Resend mailer in `config/mail.php` to override the 30-second default.
+- Set `routes.middleware` to apply middleware to the package's primary route group.
+- Add `data-email-tracker="off"` to links that should keep their original URL.
+- Use `EmailTracker::fresh()` for independent tracking options and `EmailTracker::fake()` in application tests.
+
 ## Upgrading to v1.8
 
 Copy `database/migrations/2024_01_01_000003_add_provider_message_id_to_sent_emails.php` from the installed package into your app’s `database/migrations` directory. Then run `php artisan migrate` to add the nullable, indexed `provider_message_id` column to the sent-emails table.

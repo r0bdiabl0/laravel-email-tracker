@@ -113,6 +113,11 @@ return [
 
     ],
 
+    'webhooks' => [
+        // Preserve unsigned webhook handling if a provider has no verification setting.
+        'allow_unsigned' => true,
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | One-Click Unsubscribe (RFC 8058)
@@ -146,6 +151,9 @@ return [
 
         // Redirect URL after unsubscribe (null = return JSON response)
         'redirect_url' => env('EMAIL_TRACKER_UNSUBSCRIBE_REDIRECT'),
+
+        // Show a confirmation form for GET and process unsubscribe requests on POST.
+        'get_shows_confirmation' => false,
     ],
 
     /*
@@ -202,6 +210,9 @@ return [
 
         // Route prefix for all email tracker routes
         'prefix' => env('EMAIL_TRACKER_ROUTE_PREFIX', 'email-tracker'),
+
+        // Middleware for the package's primary route group.
+        'middleware' => [],
     ],
 
     /*

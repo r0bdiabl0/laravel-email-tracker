@@ -5,7 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.8.0] - Unreleased
+## [1.9.0] - 2026-12-23
+
+### Added
+
+- `EmailTracker::fresh()` starts a mailer with the configured defaults. `EmailTracker::fake()` records sends for test assertions.
+- Signed unsubscribe links can show a confirmation page before a recipient unsubscribes.
+- Production logs and `php artisan about` flag enabled webhook providers with missing verification settings. Applications can opt into rejecting unsigned requests.
+- Postal and Resend mailers support an HTTP timeout in seconds, with a default of 30.
+- Links can opt out of click tracking with `data-email-tracker="off"`.
+
+### Fixed
+
+- Isolated tracking options between queue jobs and Octane requests.
+- Queued and delayed mail retains tracking settings, the batch, and the selected provider.
+- Queued mail keeps the mailable's queue group and deduplication id.
+- The notification channel sends and tracks Laravel `MailMessage` notifications.
+- Existing `List-Unsubscribe` headers and signed click destinations are preserved.
+
+## [1.8.0] - 2026-12-23
 
 ### Added
 
