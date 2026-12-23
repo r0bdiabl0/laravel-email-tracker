@@ -10,11 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Added an indexed provider message ID so webhook events can match sent emails by provider ID, with existing Message-ID fallbacks preserved.
-- Added an optional SES configuration-set header and CI coverage for Laravel 11, 12, and 13 on supported PHP versions.
+- SES configuration-set headers are configurable, with existing 1.x behavior kept by default. Version 2.0 will default to omitting the header.
+- CI tests Laravel 12 and 13 on supported PHP versions.
 
 ### Fixed
 
 - Postal now processes delivery failures, bounces, and held messages from its webhook envelope, and verifies signatures with the configured public key.
+- Postal rejects webhooks when only `webhook_key` is configured. Recent unmatched bounce and delivery events return a retryable response.
+- An accepted send still succeeds if the provider message ID cannot be saved.
 - Resolved the outstanding PHPStan level 5 errors.
 
 ## [1.7.0] - 2026-05-20

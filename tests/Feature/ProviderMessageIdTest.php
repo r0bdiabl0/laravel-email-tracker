@@ -11,8 +11,12 @@ use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\PostgresConnection;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Message;
+use Illuminate\Mail\SentMessage as LaravelSentMessage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use R0bdiabl0\EmailTracker\Events\EmailSentEvent;
 use R0bdiabl0\EmailTracker\Models\SentEmail;
 use R0bdiabl0\EmailTracker\Providers\MailgunProvider;
 use R0bdiabl0\EmailTracker\Providers\PostmarkProvider;
@@ -39,6 +43,23 @@ class ProviderMessageIdTest extends TestCase
         $email = SentEmail::sole();
         $this->assertSame('ses-id', $email->provider_message_id);
         $this->assertNotSame('ses-id', $email->message_id);
+    }
+
+    public function test_accepted_send_succeeds_when_provider_id_cannot_be_saved(): void
+    {
+        Event::fake([EmailSentEvent::class]);
+        Log::spy();
+        DB::unprepared('CREATE TEMP TRIGGER fail_provider_id_update BEFORE UPDATE OF provider_message_id ON sent_emails
+            BEGIN SELECT RAISE(ABORT, \'Could not store provider ID\'); END');
+
+        $result = DB::transaction(fn () => $this->send('ses', $this->sesTransport()));
+
+        $this->assertInstanceOf(LaravelSentMessage::class, $result);
+
+        $email = SentEmail::sole();
+        $this->assertNull($email->provider_message_id);
+        Event::assertDispatched(EmailSentEvent::class, fn (EmailSentEvent $event) => $event->sentEmail->getId() === $email->id);
+        Log::shouldHaveReceived('warning')->once();
     }
 
     public function test_postal_stores_the_tracked_recipients_id(): void
@@ -226,11 +247,12 @@ class ProviderMessageIdTest extends TestCase
         ]);
     }
 
-    private function send(string $provider, AbstractTransport $transport): void
+    private function send(string $provider, AbstractTransport $transport): ?LaravelSentMessage
     {
         $mailer = app(TrackedMailer::class)->setProvider($provider);
         $mailer->setSymfonyTransport($transport);
-        $mailer->html('<p>Test email</p>', function (Message $message) {
+
+        return $mailer->html('<p>Test email</p>', function (Message $message) {
             $message->from('sender@example.test')->to('recipient@example.test')->cc('copy@example.test');
         });
     }

@@ -12,6 +12,7 @@ use Illuminate\Mail\SentMessage;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use PDOException;
 use R0bdiabl0\EmailTracker\Contracts\SentEmailContract;
 use R0bdiabl0\EmailTracker\Contracts\TrackedMailerInterface;
 use R0bdiabl0\EmailTracker\Contracts\UnsubscribeUrlGenerator;
@@ -260,12 +261,23 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
                 $providerMessageId = trim($providerMessageId, '<>');
             }
 
-            if ($providerMessageId !== '' && $providerMessageId !== $sentEmail->getMessageId()
-                && ModelResolver::hasProviderMessageId($sentEmail)) {
-                $sentEmail->newModelQuery()->whereKey($sentEmail->getKey())
-                    ->update(['provider_message_id' => $providerMessageId]);
-                $sentEmail->setAttribute('provider_message_id', $providerMessageId)
-                    ->syncOriginalAttribute('provider_message_id');
+            if ($providerMessageId !== '' && $providerMessageId !== $sentEmail->getMessageId()) {
+                try {
+                    $query = $sentEmail->newModelQuery()->whereKey($sentEmail->getKey());
+                    $query->withSavepointIfNeeded(function () use ($query, $sentEmail, $providerMessageId) {
+                        if (ModelResolver::hasProviderMessageId($sentEmail)) {
+                            $query->update(['provider_message_id' => $providerMessageId]);
+                            $sentEmail->setAttribute('provider_message_id', $providerMessageId)
+                                ->syncOriginalAttribute('provider_message_id');
+                        }
+                    });
+                } catch (PDOException $e) {
+                    $logPrefix = config('email-tracker.log_prefix', 'EMAIL-TRACKER');
+                    Log::warning("{$logPrefix} Email was accepted, but its provider message ID could not be saved.", [
+                        'sent_email_id' => $sentEmail->getKey(),
+                        'database_error_code' => $e->getCode(),
+                    ]);
+                }
             }
         }
 
@@ -340,9 +352,11 @@ class TrackedMailer extends Mailer implements TrackedMailerInterface
      */
     protected function getConfigurationSetName(): ?string
     {
-        $ses = config('email-tracker.providers.ses', []);
-        if (is_array($ses) && array_key_exists('configuration_set', $ses)) {
-            return $ses['configuration_set'];
+        $configurationSet = config('email-tracker.providers.ses.configuration_set', 'legacy');
+        if ($configurationSet !== 'legacy') {
+            return is_string($configurationSet) && $configurationSet !== '' && $configurationSet !== 'none'
+                ? $configurationSet
+                : null;
         }
 
         $region = config('services.ses.region');

@@ -6,10 +6,9 @@ namespace R0bdiabl0\EmailTracker\Providers;
 
 use Carbon\Carbon;
 use Exception;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 use R0bdiabl0\EmailTracker\DataTransferObjects\EmailEventData;
 use R0bdiabl0\EmailTracker\Enums\EmailEventType;
 use R0bdiabl0\EmailTracker\Events\EmailBounceEvent;
@@ -51,8 +50,6 @@ class PostalProvider extends AbstractProvider
         $this->logRawPayload($request);
 
         if (! $this->validateSignature($request)) {
-            $this->logError('Webhook signature validation failed');
-
             return response()->json(['success' => false, 'error' => 'Invalid signature'], 403);
         }
 
@@ -88,8 +85,10 @@ class PostalProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = $this->findTrackedEmail($messageId, 'bounce_tracking', $this->extractMessageId($message))
-                ?? throw new ModelNotFoundException;
+            $sentEmail = $this->findPostalEmail($messageId, $message);
+            if ($sentEmail === null || ! $sentEmail->getAttribute('bounce_tracking')) {
+                return $this->untrackedEventResponse($data, $sentEmail === null);
+            }
 
             $email = $data->email;
 
@@ -117,10 +116,6 @@ class PostalProvider extends AbstractProvider
             $this->logDebug("Bounce processed for: {$email}");
 
             return response()->json(['success' => true, 'message' => 'Bounce processed']);
-        } catch (ModelNotFoundException) {
-            $this->logDebug("Message ID ({$messageId}) not found or bounce tracking disabled. Skipping...");
-
-            return response()->json(['success' => true, 'message' => 'Message not tracked']);
         } catch (Exception $e) {
             $this->logError("Failed to process bounce: {$e->getMessage()}");
 
@@ -144,8 +139,10 @@ class PostalProvider extends AbstractProvider
         }
 
         try {
-            $sentEmail = $this->findTrackedEmail($messageId, 'delivery_tracking', $this->extractMessageId($message))
-                ?? throw new ModelNotFoundException;
+            $sentEmail = $this->findPostalEmail($messageId, $message);
+            if ($sentEmail === null || ! $sentEmail->getAttribute('delivery_tracking')) {
+                return $this->untrackedEventResponse($data, $sentEmail === null);
+            }
 
             $sentEmail->setDeliveredAt($data->timestamp ?? now());
 
@@ -154,15 +151,33 @@ class PostalProvider extends AbstractProvider
             $this->logDebug("Delivery processed for message: {$messageId}");
 
             return response()->json(['success' => true, 'message' => 'Delivery processed']);
-        } catch (ModelNotFoundException) {
-            $this->logDebug("Message ID ({$messageId}) not found or delivery tracking disabled. Skipping...");
-
-            return response()->json(['success' => true, 'message' => 'Message not tracked']);
         } catch (Exception $e) {
             $this->logError("Failed to process delivery: {$e->getMessage()}");
 
             return response()->json(['success' => false, 'error' => 'Processing failed'], 500);
         }
+    }
+
+    private function findPostalEmail(string $messageId, array $message): ?Model
+    {
+        $fallbackId = $this->extractMessageId($message);
+        $sentEmail = $this->findEmailByMessageId($messageId, fallbackId: $fallbackId);
+        $rfcMessageId = trim($message['message_id'] ?? '', '<>');
+
+        return $sentEmail ?? ($rfcMessageId !== '' && $rfcMessageId !== $messageId && $rfcMessageId !== $fallbackId
+            ? ModelResolver::query('sent_email')->where('message_id', $rfcMessageId)->first()
+            : null);
+    }
+
+    private function untrackedEventResponse(EmailEventData $data, bool $messageMissing): JsonResponse
+    {
+        if ($messageMissing && $data->timestamp?->isAfter(now()->subMinutes(10))) {
+            return response()->json(['success' => false, 'error' => 'Postal event did not match a message.'], 409);
+        }
+
+        $this->logDebug("Message ID ({$data->messageId}) not found or tracking disabled. Skipping...");
+
+        return response()->json(['success' => true, 'message' => 'Message not tracked']);
     }
 
     /**
@@ -247,20 +262,25 @@ class PostalProvider extends AbstractProvider
 
     public function validateSignature(Request $request): bool
     {
-        static $warned = false;
-
-        if (! $warned && $this->getConfig('webhook_key')) {
-            Log::warning('Postal webhook_key is deprecated and ignored. Set providers.postal.public_key to verify Postal webhook signatures.');
-            $warned = true;
-        }
-
         $publicKey = trim((string) $this->getConfig('public_key'));
         if ($publicKey === '') {
-            return true;
+            if ((string) $this->getConfig('webhook_key') === '') {
+                return true;
+            }
+
+            static $loggedMissingPublicKey = false;
+            if (! $loggedMissingPublicKey) {
+                $this->logError('Set providers.postal.public_key to verify signatures. Postal rejects webhooks with only webhook_key configured.');
+                $loggedMissingPublicKey = true;
+            }
+
+            return false;
         }
 
         $signature = base64_decode((string) $request->header('X-Postal-Signature'), true);
         if ($signature === false || $signature === '') {
+            $this->logError('Webhook signature validation failed');
+
             return false;
         }
 
@@ -272,9 +292,15 @@ class PostalProvider extends AbstractProvider
         $key = openssl_pkey_get_public($publicKey);
         $details = $key === false ? false : openssl_pkey_get_details($key);
 
-        return $details !== false
+        $valid = $details !== false
             && $details['type'] === OPENSSL_KEYTYPE_RSA
             && openssl_verify($request->getContent(), $signature, $key, OPENSSL_ALGO_SHA1) === 1;
+
+        if (! $valid) {
+            $this->logError('Webhook signature validation failed');
+        }
+
+        return $valid;
     }
 
     /**

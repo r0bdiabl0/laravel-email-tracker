@@ -75,14 +75,85 @@ class PostalWebhookTest extends TestCase
         }
     }
 
-    public function test_legacy_key_is_ignored_with_one_warning(): void
+    public function test_legacy_key_without_public_key_rejects_webhooks_and_logs_one_error(): void
     {
-        config(['email-tracker.providers.postal.webhook_key' => 'legacy-test']);
-        Log::shouldReceive('warning')->once()->with(\Mockery::pattern('/webhook_key.*public_key/'));
+        config(['email-tracker.providers.postal' => ['webhook_key' => 'legacy-test']]);
+        Log::spy();
 
         $provider = new PostalProvider;
-        $this->assertTrue($provider->validateSignature($this->request('{}')));
-        $this->assertTrue($provider->validateSignature($this->request('{}')));
+        $this->assertSame(403, $provider->handleWebhook($this->request('{}'))->getStatusCode());
+        $this->assertSame(403, $provider->handleWebhook($this->request('{}'))->getStatusCode());
+        Log::shouldHaveReceived('error')->once()->with(\Mockery::pattern('/providers\.postal\.public_key/'));
+        Log::shouldHaveReceived('error')->once()->withAnyArgs();
+    }
+
+    public function test_unsigned_webhook_is_accepted_without_either_key(): void
+    {
+        config(['email-tracker.providers.postal' => []]);
+
+        $this->assertSame(200, (new PostalProvider)->handleWebhook($this->request('{}'))->getStatusCode());
+    }
+
+    public static function trackedEvents(): array
+    {
+        return [
+            'bounce' => ['MessageBounced', 'original_message', 'bounce_tracking'],
+            'delivery' => ['MessageSent', 'message', 'delivery_tracking'],
+        ];
+    }
+
+    #[DataProvider('trackedEvents')]
+    public function test_unmatched_events_are_retried_only_while_fresh(string $event, string $messageKey, string $tracking): void
+    {
+        config(['email-tracker.providers.postal' => []]);
+        $this->freezeSecond();
+        $provider = new PostalProvider;
+        $payload = ['event' => $event, 'payload' => [$messageKey => ['id' => 12345]]];
+
+        $payload['timestamp'] = now()->subMinutes(9)->timestamp;
+        $freshRequest = $this->request(json_encode($payload, JSON_THROW_ON_ERROR));
+        $this->assertSame(409, $provider->handleWebhook($freshRequest)->getStatusCode());
+
+        $payload['timestamp'] = now()->subMinutes(10)->timestamp;
+        $this->assertSame(200, $provider->handleWebhook($this->request(json_encode($payload, JSON_THROW_ON_ERROR)))->getStatusCode());
+
+        unset($payload['timestamp']);
+        $this->assertSame(200, $provider->handleWebhook($this->request(json_encode($payload, JSON_THROW_ON_ERROR)))->getStatusCode());
+
+        SentEmail::create([
+            'provider' => 'postal',
+            'message_id' => 'tracker@example.com',
+            'provider_message_id' => '12345',
+            'email' => 'recipient@example.com',
+            $tracking => false,
+        ]);
+        $this->assertSame(200, $provider->handleWebhook($freshRequest)->getStatusCode());
+    }
+
+    public function test_bounce_falls_back_to_rfc_message_id_when_other_ids_do_not_match(): void
+    {
+        config(['email-tracker.providers.postal' => []]);
+        $email = SentEmail::create([
+            'provider' => 'postal',
+            'message_id' => 'tracker@example.com',
+            'email' => 'recipient@example.com',
+            'bounce_tracking' => true,
+        ]);
+        $payload = [
+            'event' => 'MessageBounced',
+            'timestamp' => now()->timestamp,
+            'payload' => ['original_message' => [
+                'id' => 12345,
+                'message_id' => '<tracker@example.com>',
+                'headers' => ['x-message-id' => '<other@example.com>'],
+                'to' => $email->email,
+            ]],
+        ];
+
+        $response = (new PostalProvider)->handleWebhook($this->request(json_encode($payload, JSON_THROW_ON_ERROR)));
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertDatabaseHas('email_bounces', ['sent_email_id' => $email->id]);
     }
 
     private function request(string $body, string $signature = ''): Request

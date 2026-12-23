@@ -6,9 +6,11 @@ Copy `database/migrations/2024_01_01_000003_add_provider_message_id_to_sent_emai
 
 The tracker continues to use the original `message_id` while the migration is pending. Existing rows keep their original IDs. New sends can store the provider's ID once the column is available. Reload long-running workers after the migration so they detect the new column.
 
-Postal’s transport uses Postal’s numeric message ID for correlation. Because Postal assigns its own RFC Message-ID, webhook matching for messages sent through this transport begins with new sends after the migration.
+Postal’s API transport uses Postal’s numeric message ID for correlation. Because Postal assigns its own RFC Message-ID for API sends, numeric ID matching starts with new sends after the migration. When the webhook includes the original RFC Message-ID, the tracker can also match it to the stored Message-ID.
 
-For Postal, add `providers.postal.public_key` to your published config and set it to your server’s public key. For SES, leaving `providers.ses.configuration_set` absent keeps the legacy header when an SES region is configured. See [the SES checklist](README.md#aws-ses-setup) and [Postal setup](README.md#postal-setup).
+For Postal, set `providers.postal.public_key` to your server’s public key. Webhooks are rejected if you configure only `webhook_key`. See [Postal setup](README.md#postal-setup).
+
+For SES, the shipped config and older published configs without `configuration_set` keep the generated `{env}-ses-{region}` header when a region is configured. Use `legacy` to select it explicitly. Set `providers.ses.configuration_set` to `''`, `false`, `'none'`, or `null` to omit the header. Any other string is used as given. See [the SES checklist](README.md#aws-ses-setup).
 
 ## Upgrading from juhasev/laravel-ses
 

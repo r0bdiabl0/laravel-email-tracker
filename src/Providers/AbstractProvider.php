@@ -25,7 +25,19 @@ abstract class AbstractProvider implements EmailProviderInterface
         ?string $fallbackId = null,
         ?string $alternateProviderId = null,
     ): ?Model {
-        $query = ModelResolver::query('sent_email')->where($trackingColumn, true);
+        return $this->findEmailByMessageId($messageId, $trackingColumn, $fallbackId, $alternateProviderId);
+    }
+
+    protected function findEmailByMessageId(
+        string $messageId,
+        ?string $trackingColumn = null,
+        ?string $fallbackId = null,
+        ?string $alternateProviderId = null,
+    ): ?Model {
+        $query = ModelResolver::query('sent_email');
+        if ($trackingColumn !== null) {
+            $query->where($trackingColumn, true);
+        }
 
         if ($messageId !== '' && ModelResolver::hasProviderMessageId($query->getModel())) {
             $providerQuery = (clone $query)->where('provider', $this->getName());
