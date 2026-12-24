@@ -89,6 +89,9 @@
         "test-coverage": "phpunit --coverage-html coverage",
         "analyse": "phpstan analyse",
         "format": "pint",
-        "lint": "pint --test"
+        "lint": "pint --test",
+        "post-install-cmd": [
+            "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
+        ]
     }
 }
